@@ -232,7 +232,7 @@ async def _search(inp: dict, ctx: RunContext, seeded: bool = False) -> _Out:
 
     out.cost = price
     for h in res.hits:
-        ctx.store.add_snippet(h.url, h.snippet)
+        ctx.store.add_snippet(h.url, h.snippet, h.published_at)
     out.urls = [h.url for h in res.hits]
     out.text = format_hits(res.hits, ctx.tier.snippet_chars)
     state.queries_tried[key] = out.text

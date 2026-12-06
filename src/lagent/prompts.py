@@ -18,7 +18,8 @@ Read them before searching again.
 in the task's language and in English.
 - Prefer primary sources: the company's own site, filings (SEC and other regulators), official registers \
 (for French companies the Sirene / INSEE / annuaire-entreprises register), statistics offices, central banks.
-- For anything "current", "latest" or "most recent" (a person in a role, a figure, a release), run one search \
+- For anything "current", "latest" or "most recent" (a person in a role, a figure, a release), the source you \
+cite must be recent: if no result you would cite is Published within the last 12 months, run one search \
 with from_date about 12 months before today, using change words such as appointed, named, steps down, \
 joins, announces. Prefer the newest dated source, and check the role is in effect today, not only announced.
 - Answer exactly what was asked. "A large acquisition" is not "the largest acquisition"; "most recent" means \

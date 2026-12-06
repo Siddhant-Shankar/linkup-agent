@@ -6,9 +6,20 @@ citations to seen URLs, and checks quotes against the stored page text.
 from __future__ import annotations
 
 import hashlib
+from datetime import date
 from urllib.parse import urlsplit, urlunsplit
 
 from .types import Page
+
+
+def parse_date(value: str | None) -> date | None:
+    """A Linkup publishedAt ('2026-11-17', '2026-11-17T09:30:00Z', ...) as a date, else None."""
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
 
 
 def norm_url(url: str) -> str:
@@ -24,6 +35,7 @@ class PageStore:
         self._pages: dict[str, Page] = {}
         self._seen: set[str] = set()
         self.snippets: dict[str, str] = {}   # url -> search snippet, for citations to search results
+        self.dates: dict[str, date] = {}     # url -> publishedAt from a search result
 
     def put(self, url: str, text: str, render_js: bool = False) -> Page:
         page_id = hashlib.sha1(f"{url}\n{text}".encode("utf-8")).hexdigest()[:16]
@@ -38,11 +50,18 @@ class PageStore:
     def mark_seen(self, urls: list[str] | set[str]) -> None:
         self._seen.update(norm_url(u) for u in urls)
 
-    def add_snippet(self, url: str, snippet: str) -> None:
+    def add_snippet(self, url: str, snippet: str, published_at: str | None = None) -> None:
         key = norm_url(url)
         self._seen.add(key)
         if snippet and len(snippet) > len(self.snippets.get(key, "")):
             self.snippets[key] = snippet
+        d = parse_date(published_at)
+        if d is not None and (key not in self.dates or d > self.dates[key]):
+            self.dates[key] = d
+
+    def published(self, url: str) -> date | None:
+        """The publish date a search result gave for this URL, if any (decision 29)."""
+        return self.dates.get(norm_url(url))
 
     def was_seen(self, url: str) -> bool:
         return norm_url(url) in self._seen

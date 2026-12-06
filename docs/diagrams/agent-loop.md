@@ -156,7 +156,7 @@ flowchart TD
 `gate.check_submission` pushes back, once per reason, when:
 
 - **T7:** a field is `not_found` but the minimum wasn't tried. At low that means the seed search plus one rewrite, in the task's language when it isn't English. At medium and high it also means one primary-source query (a company register, the official site, a filing).
-- **T4:** a "current" or "latest" field has no search with `from_date` 12 months back.
+- **T4:** a "current" or "latest" field has no search with `from_date` 12 months back, and no cited source is dated within the last 12 months (decision 29).
 - **T4, high only:** a field rests on one source, an undated page, or a non-primary source.
 
 ## 4. `tools.execute_all`: guard, Linkup, reader

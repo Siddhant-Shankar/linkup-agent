@@ -100,7 +100,7 @@ Then stop and show Sidhant the three answers and one trace.
 - [x] `budget.py` (dollar ledger, caps, dedupe, page cache, 80% wrap-up system message). Built as `ledger.py` per the agent-loop diagram; dedupe and the page cache live in `tools.py`.
 - [x] Medium and high tiers in `config.py`. `reader.py` (Haiku condenser) for medium and high.
 - [x] Prompt caching. Log `cache_read_input_tokens` in the trace.
-- Result: forced $0.008 cap ended through submit_answer at $0.0061; task 15 at medium $0.022 and at high $0.10 (both right); cache reads from turn 2; job changes 11 of 11 right but **median $0.0122, above the $0.01 target** (see PLAN.md).
+- Result: forced $0.008 cap ended through submit_answer at $0.0061; task 15 at medium $0.022 and at high $0.10 (both right); cache reads from turn 2; job changes 11 of 11 right but median $0.0122, above the $0.01 target. **Met after decision 29:** 11 of 11, median $0.0062.
 
 **Done when:**
 - With a $0.008 cap forced, a low run still ends through `submit_answer`, with no crash and no call past the cap.

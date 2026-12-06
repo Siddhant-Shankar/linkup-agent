@@ -30,3 +30,4 @@ A running log of the choices we've made and why, oldest first. Each decision has
 26. [How answers are judged: exact match first, a blind Claude judge for the rest, 30 checked by hand](decisions/26-judging.md)
 27. [The agent loop: one model loop, a Haiku reader above low, a submit gate in code, batched tables](decisions/27-agent-loop.md)
 28. [Four build details: Python 3.12, dated Linkup search, a fifth citation status, quotes from snippets](decisions/28-build-details.md)
+29. [A recent cited source meets the "current or latest" check (amends 27, T4)](decisions/29-fresh-cited-source.md)

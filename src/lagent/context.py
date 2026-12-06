@@ -35,6 +35,7 @@ class LoopState:
     searches: list[SearchRecord] = field(default_factory=list)
     dated_search_done: bool = False      # a search with from_date within ~13 months of today (T4)
     primary_query_done: bool = False     # a query aimed at a primary source (T7, medium and high)
+    fresh_by_citation: bool = False      # T4 met by a cited source dated within 12 months (decision 29)
     pushbacks_used: set[str] = field(default_factory=set)
     nudged: bool = False
     repaired: bool = False

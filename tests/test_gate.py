@@ -5,6 +5,8 @@ from lagent.config import TIERS
 from lagent.context import LoopState, SearchRecord
 from lagent.gate import check_submission, is_current, is_primary, looks_non_english
 from lagent.ledger import Ledger
+from lagent.pages import PageStore
+from lagent.trace import Tracer
 from lagent.types import FieldAnswer, FieldType, Submission
 
 TODAY = date(2026, 12, 6)
@@ -13,7 +15,7 @@ TODAY = date(2026, 12, 6)
 def make_ctx(query="What is the revenue of X?", effort="low"):
     tier = TIERS[effort]
     return SimpleNamespace(params=SimpleNamespace(query=query), tier=tier, ledger=Ledger(tier),
-                           state=LoopState(), today=TODAY)
+                           state=LoopState(), today=TODAY, store=PageStore(), tracer=Tracer("t", keep=True))
 
 
 def sub(*types):
@@ -162,3 +164,58 @@ def test_confirm_skipped_and_names_only_weak_fields():
     assert "f0" not in msg
     ctx.state.pushbacks_used = {"t4_confirm"}
     assert check_submission(s, ctx) == []
+
+
+# ---------------------------------------------------------------- decision 29: a recent cited source meets T4
+
+CEO_Q = "Who is the current CEO of Apple?"
+NEWS = "https://www.apple.com/newsroom/2026/04/ternus-ceo"
+
+
+def test_recent_cited_source_meets_dated_check():
+    ctx = make_ctx(CEO_Q)
+    ctx.store.add_snippet(NEWS, "John Ternus to become CEO", "2026-04-20T13:00:00Z")
+    assert check_submission(sub_urls((OK, NEWS)), ctx) == []
+    gates = [e for e in ctx.tracer.events if e["kind"] == "gate"]
+    assert gates == [gates[0]] and gates[0]["t4_met_by"] == "cited_source_dated"
+    assert gates[0]["url"] == NEWS and gates[0]["published"] == "2026-04-20"
+
+
+def test_stale_undated_or_uncited_source_still_pushes_back():
+    old = make_ctx(CEO_Q)
+    old.store.add_snippet(NEWS, "x", "2025-12-05")               # one day past 12 months
+    assert keys(check_submission(sub_urls((OK, NEWS)), old)) == ["t4_dated"]
+    edge = make_ctx(CEO_Q)
+    edge.store.add_snippet(NEWS, "x", "2025-12-06")              # exactly 12 months: counts
+    assert check_submission(sub_urls((OK, NEWS)), edge) == []
+    undated = make_ctx(CEO_Q)
+    undated.store.add_snippet(NEWS, "x", None)
+    assert keys(check_submission(sub_urls((OK, NEWS)), undated)) == ["t4_dated"]
+    uncited = make_ctx(CEO_Q)                                    # a recent page seen but not cited
+    uncited.store.add_snippet("https://news.example/recent", "x", "2026-11-30")
+    assert keys(check_submission(sub_urls((OK, NEWS)), uncited)) == ["t4_dated"]
+    bad = make_ctx(CEO_Q)
+    bad.store.add_snippet(NEWS, "x", "not a date")
+    assert keys(check_submission(sub_urls((OK, NEWS)), bad)) == ["t4_dated"]
+
+
+def test_one_recent_source_among_several_is_enough():
+    ctx = make_ctx(CEO_Q)
+    ctx.store.add_snippet("https://old.example/a", "x", "2019-01-01")
+    ctx.store.add_snippet(NEWS, "x", "2026-11-17")
+    assert check_submission(sub_urls((OK, "https://old.example/a"), (OK, NEWS)), ctx) == []
+
+
+def test_not_found_field_url_does_not_count():
+    ctx = make_ctx(CEO_Q)
+    ctx.store.add_snippet(NEWS, "x", "2026-11-17")
+    s = sub_urls((NF, NEWS), (OK, "https://old.example/a"))
+    assert "t4_dated" in keys(check_submission(s, ctx))
+
+
+def test_store_keeps_newest_date_per_url():
+    st = PageStore()
+    st.add_snippet("https://www.a.example/x/", "s", "2026-01-01")
+    st.add_snippet("https://a.example/x", "s", "2025-01-01")
+    assert st.published("https://a.example/x") == date(2026, 1, 1)
+    assert st.published("https://never.example") is None

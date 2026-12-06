@@ -68,6 +68,36 @@ def is_primary(url: str, query: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query, re.IGNORECASE) is not None
 
 
+FRESH_DAYS = 365
+
+
+def recent_cited_source(sub: Submission, ctx: RunContext) -> tuple[str, str] | None:
+    """(url, date) of a cited source that search results dated within 12 months of today, else None.
+
+    Decision 29 (amends 27, T4 rule 1): such a source already meets the "current or latest" check,
+    so no extra dated search is needed. Undated sources don't count.
+    """
+    since = ctx.today - timedelta(days=FRESH_DAYS)
+    for a in sub.answers.values():
+        if a.field_type == FieldType.NOT_FOUND or not a.url:
+            continue
+        d = ctx.store.published(a.url)
+        if d is not None and since <= d <= ctx.today + timedelta(days=1):
+            return a.url, d.isoformat()
+    return None
+
+
+def _fresh_met(sub: Submission, ctx: RunContext) -> bool:
+    hit = recent_cited_source(sub, ctx)
+    if hit is None:
+        return False
+    st = ctx.state
+    if not st.fresh_by_citation:
+        st.fresh_by_citation = True
+        ctx.tracer.emit("gate", t4_met_by="cited_source_dated", url=hit[0], published=hit[1])
+    return True
+
+
 def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
     """Push-backs not yet used, as (key, message). The caller records the keys in pushbacks_used."""
     st = ctx.state
@@ -93,7 +123,7 @@ def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
                     "company register or a filing (use include_domains, or name the register in the query)."))
 
     if "t4_dated" not in st.pushbacks_used and is_current(ctx.params.query) and any_found \
-            and not st.dated_search_done:
+            and not st.dated_search_done and not _fresh_met(sub, ctx):
         since = (ctx.today - timedelta(days=365)).isoformat()
         out.append(("t4_dated",
                     "This task asks for a current or latest value. Run one search with from_date "
