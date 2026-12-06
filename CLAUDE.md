@@ -47,7 +47,8 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 | high | $0.50 | Claude Opus 5.5 (thinking effort medium) | Haiku 5.5 | ≤16 (2 deep) | ≤15 | 8 | 300 s | + one re-search for weak fields |
 
 - Model mapping confirmed by Sidhant 2026-12-02.
-- Enrichment budgets are **per row**; compared with Exa on total $ per run.
+- Enrichment tables have **one cap per table: 2x Exa's price at that effort** ($0.05 / $0.20 / $1.00), replacing the old per-row budget (decision 27, T5). Real cost is always reported against Exa's.
+- The agent loop, as modules and functions: `docs/diagrams/agent-loop.md` (decision 27).
 - ✅ **RESOLVED (DECISIONS.md #10)**: Exa Agent prices ($0.025 / $0.10 / $0.50) were taken from Exa's pricing on 2026-12-02. Re-check https://exa.ai/docs/reference/pricing before freezing caps.
 
 ### Loop behaviour

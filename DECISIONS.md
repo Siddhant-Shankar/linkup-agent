@@ -28,3 +28,4 @@ A running log of the choices we've made and why, oldest first. Each decision has
 24. [Storage is Postgres with Alembic, typed columns and normalised tables](decisions/24-storage.md)
 25. [Set B is reweighted toward what the probes showed; freeze by Sunday 9 AM](decisions/25-set-b.md)
 26. [How answers are judged: exact match first, a blind Claude judge for the rest, 30 checked by hand](decisions/26-judging.md)
+27. [The agent loop: one model loop, a Haiku reader above low, a submit gate in code, batched tables](decisions/27-agent-loop.md)
