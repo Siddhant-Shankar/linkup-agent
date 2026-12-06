@@ -31,7 +31,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] Set B: 30 tasks drafted, quote check run
 - [x] Commit Set B and the quote fixes
 - [x] Re-check the run-day values (Starling, CRED, FIS, UBS, Euronext, HBX, Herbalife, Infosys, General Dynamics, Dimon, Novakovic) and the sec.gov quotes: none changed, sources swapped to readable copies (bench/set-b-gold-review.md)
-- [x] Freeze: tag set-b-frozen (30 tasks, 369 scored fields, 3 weak cells dropped)
+- [x] Freeze: tag set-b-frozen (30 tasks, 371 scored fields, 3 weak cells dropped)
 
 ## 6. Repo housekeeping
 - [x] Rename master to main
@@ -63,7 +63,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] One repair turn at low, for a better quote only (decision 34), tagged v2-frozen
 - [x] Set A at low with v2-frozen, ours only, **post-hoc**: 48 of 55 fields for $0.307 (v1-frozen: 46 for $0.303). The repair fixed 2 values; run-to-run changes are as large (results/bench/setA-v2/NOTES.md)
 - [ ] Hand-check citations before quoting citation precision or calibration (the page check is still loose)
-- [ ] Set B, both agents: low and medium on all 30, high on B25-B30, with v2-frozen's agent (sweep setB-v2, started 2026-12-06)
+- [x] Set B, both agents: low and medium on all 30, high on B25-B30; 132 of 132 runs completed, Exa $6.75, ours $4.37. **Exa wins on accuracy:** 335 to 306 of 371 fields at low, 350 to 312 at medium (results/bench/setB-v2, read NOTES.md first)
 - [x] Measure Exa latency through the API (the connector hid it): about 13 s at low and medium on short lookups (dry run)
 
 ## 9. Scoring and analysis
