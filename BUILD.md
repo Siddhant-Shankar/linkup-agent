@@ -63,9 +63,9 @@ The step-by-step build plan. Claude Code works through it one milestone at a tim
 Tick each box only when its "done when" test passes. Paste that test's output into the commit message.
 
 ### M0. Project skeleton (about 20 min)
-- [ ] `pyproject.toml` (uv, Python 3.12, `src/` layout, console script `lagent`), plus `src/lagent/__init__.py` and `tests/`
-- [ ] `linkup.py`: an async client for `/search` and `/fetch`, with timeouts and 2 retries on 5xx and 429
-- [ ] `.gitignore` already covers `.env`. Add `traces/tmp/` and keep `results/` committed (decision 22)
+- [x] `pyproject.toml` (uv, Python 3.12, `src/` layout, console script `lagent`), plus `src/lagent/__init__.py` and `tests/`
+- [x] `linkup.py`: an async client for `/search` and `/fetch`, with timeouts and 2 retries on 5xx and 429
+- [x] `.gitignore` already covers `.env`. Add `traces/tmp/` and keep `results/` committed (decision 22)
 
 **Done when:** `uv run lagent ping` runs one Linkup search and one Haiku call, then prints both latencies and costs. `uv run pytest` passes (an empty test suite is fine).
 
