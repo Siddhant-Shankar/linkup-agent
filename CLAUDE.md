@@ -48,7 +48,7 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 
 - Model mapping confirmed by Sidhant 2026-12-02.
 - Enrichment budgets are **per row**; compared with Exa on total $ per run.
-- ❓ **OPEN**: Exa Agent prices ($0.025 / $0.10 / $0.50) were taken from Exa's pricing on 2026-12-02. Re-check https://exa.ai/docs/reference/pricing before freezing caps.
+- ✅ **RESOLVED (DECISIONS.md #10)**: Exa Agent prices ($0.025 / $0.10 / $0.50) were taken from Exa's pricing on 2026-12-02. Re-check https://exa.ai/docs/reference/pricing before freezing caps.
 
 ### Loop behaviour
 - Claude plans sub-questions and issues several searches/fetches per round, run in parallel.
@@ -58,7 +58,7 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 
 ### Benchmark
 - ~~60 frozen test tasks with an enrichment-heavy mix~~ (2026-12-02 plan; superseded by the proposal below now that we have their 30 tasks).
-- ❓ **OPEN, proposed 2026-12-05:** two test sets, reported in two separate tables.
+- ✅ **RESOLVED (DECISIONS.md #11), proposed 2026-12-05:** two test sets, reported in two separate tables.
   - **Set A: their 30 sample tasks, run unchanged** (company 8 · fresh 6 · people 5 · finance 5 · longtail 4 · unanswerable 2). Nobody tunes on them. This is the "we didn't rig it" table.
   - **Set B: ~30 of our own tasks**, which is where we show our tricks and why (PDF: "show me your tricks"): enrichment tables with `input.data` 15 · long lists 5 · multi-step 5 · deep research at high 3 · unanswerable 2. Weighting disclosed and scored per category.
   - **Tuning set:** ~20 tasks we write in the same six categories as theirs, never reused in A or B.
@@ -68,7 +68,7 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 - Strategy: the most reliable honest win. Lead on enrichment, cost per correct, citation accuracy. **Concede high-effort deep research openly.**
 - Fairness gates: tasks frozen before either agent runs them; agent config tagged `v1-frozen` before test runs; identical inputs to both agents.
 
-### Deployment (proposed, awaiting Sidhant's review)
+### Deployment (accepted, DECISIONS.md #19)
 - Reviewer path: `uv run` primary; `docker compose up` as tested option B; CI pushes an image to GHCR.
 - Hosted demo on Cloud Run (max-instances=1, no CPU throttling, timeout 900, Secret Manager). Fallback Fly.io. Needs a GCP billing account from Sidhant.
 - API mirrors Exa: `POST/GET /agent/runs`, `/events` SSE, `/cancel`. Spend guards: bearer key, 2 concurrent, ~$1 per run cap, daily kill switch.
@@ -79,21 +79,21 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 
 1. ✅ **RESOLVED: deadline.** PDF says 72 hours; the hiring manager gave Sidhant until Sunday night.
 2. ✅ **RESOLVED: schedule.** The old Thu/Fri freeze gates have passed; replaced by the weekend schedule in section 4.
-3. ⚠️ **CONFLICT: Exa budget.** Plan assumes ~$9 Exa credit left (60 low, 30 medium, 6 high, 3 smoke). PDF: $20 free per account, ~500 tasks, multiple accounts are fine, and the hiring manager will help with credits. We can afford all tasks at all three efforts, and more tasks. Under-sampling medium/high may look like a weakness.
-4. ⚠️ **CONFLICT: output shape.** PDF: "return valid JSON with a source URL for every field" for `outputSchema`. Our plan wraps each field as `{value, url, quote}`, which is **not** valid against the caller's own schema. Proposed fix: return `output` that validates against the caller's schema exactly, plus a parallel `citations` object (field path → url, quote). Mirror Exa Agent's response shape where possible.
-5. ⚠️ **MISSING: unedited coding-agent sessions.** Deliverable #3. Not in the plan. Every build session (Claude Code transcripts, these project threads) must be exported into the repo, dead ends included. Don't tidy them.
-6. ⚠️ **MISSING: disagreement attribution.** PDF wants each disagreement labelled retrieval / reading / reasoning / harness from the traces. Plan has scoring but no attribution step. Traces must log enough (queries, returned URLs, fetched text, quotes used) to tell these apart; add a labelling pass (LLM-assisted, hand-checked).
-7. ⚠️ **MISSING: three required conclusions.** Where Linkup's index beats/trails Exa's; the single most valuable harness change; what Linkup should build next. Plan has wins/losses but not these as explicit README sections.
-8. ⚠️ **CONFLICT: their task mix is not our planned mix.** The 30 samples (now in the CSV) have **no** enrichment (`input.data`) tasks, no long lists and no deep research. They are short factual lookups with named output fields: company 8, fresh 6, people 5, finance 5, longtail 4, unanswerable 2. Implications:
+3. ✅ **RESOLVED (DECISIONS.md #12): Exa budget.** Plan assumes ~$9 Exa credit left (60 low, 30 medium, 6 high, 3 smoke). PDF: $20 free per account, ~500 tasks, multiple accounts are fine, and the hiring manager will help with credits. We can afford all tasks at all three efforts, and more tasks. Under-sampling medium/high may look like a weakness.
+4. ✅ **RESOLVED (DECISIONS.md #13): output shape.** PDF: "return valid JSON with a source URL for every field" for `outputSchema`. Our plan wraps each field as `{value, url, quote}`, which is **not** valid against the caller's own schema. Proposed fix: return `output` that validates against the caller's schema exactly, plus a parallel `citations` object (field path → url, quote). Mirror Exa Agent's response shape where possible.
+5. ✅ **RESOLVED (DECISIONS.md #14): unedited coding-agent sessions.** Deliverable #3. Not in the plan. Every build session (Claude Code transcripts, these project threads) must be exported into the repo, dead ends included. Don't tidy them.
+6. ✅ **RESOLVED (DECISIONS.md #15): disagreement attribution.** PDF wants each disagreement labelled retrieval / reading / reasoning / harness from the traces. Plan has scoring but no attribution step. Traces must log enough (queries, returned URLs, fetched text, quotes used) to tell these apart; add a labelling pass (LLM-assisted, hand-checked).
+7. ✅ **RESOLVED (DECISIONS.md #16): three required conclusions.** Where Linkup's index beats/trails Exa's; the single most valuable harness change; what Linkup should build next. Plan has wins/losses but not these as explicit README sections.
+8. ✅ **RESOLVED (DECISIONS.md #17): their task mix is not our planned mix.** The 30 samples (now in the CSV) have **no** enrichment (`input.data`) tasks, no long lists and no deep research. They are short factual lookups with named output fields: company 8, fresh 6, people 5, finance 5, longtail 4, unanswerable 2. Implications:
    - Our strongest planned category (enrichment) isn't in their sample, so we must bring it ourselves in Set B and explain why it matters.
    - **Longtail** tasks are multilingual (French, German) and niche (French company register, INSEE, a Paris bakery). Linkup's European focus may help here; the agent must search in the task's language.
    - **Unanswerable** tasks reward an honest null. Our "null beats a wrong guess" design fits; the judge must score a correct "not found" as a win.
    - **Fresh** tasks ("latest", "most recent") need the run date recorded and gold answers dated, or the judge will disagree with itself.
    - Every task lists `output_fields`, so each can run as an `outputSchema` task (all fields string unless obviously numeric), which exercises the citation-per-field rule on every task.
-9. **"Metrics that matter in the search industry".** PDF wants quality, latency "& more". Our four metrics fit; consider also freshness (dated facts) and failure/timeout rate, which are cheap to report.
-10. **Deployment is not asked for.** PDF asks for clone-to-first-result in 5 minutes, nothing hosted. Cloud Run, the HTTP API and k8s are extras; they should never delay the benchmark or the write-up.
-11. **Benchmark weighting vs "don't rig in an obvious way".** Our enrichment-heavy mix is acceptable only because it is disclosed and scored per category. Keep an unweighted (equal per category) total alongside.
-12. **"Try to make your research agent win" vs conceding high effort.** Consistent: PDF asks for honesty. Still try at high; just don't bend the bench to hide the loss.
+9. ✅ **RESOLVED (DECISIONS.md #18): "Metrics that matter in the search industry".** PDF wants quality, latency "& more". Our four metrics fit; consider also freshness (dated facts) and failure/timeout rate, which are cheap to report.
+10. ✅ **RESOLVED (DECISIONS.md #19): Deployment is not asked for.** PDF asks for clone-to-first-result in 5 minutes, nothing hosted. Cloud Run, the HTTP API and k8s are extras; they should never delay the benchmark or the write-up.
+11. ✅ **RESOLVED (DECISIONS.md #20): Benchmark weighting vs "don't rig in an obvious way".** Our enrichment-heavy mix is acceptable only because it is disclosed and scored per category. Keep an unweighted (equal per category) total alongside.
+12. ✅ **RESOLVED (DECISIONS.md #21): "Try to make your research agent win" vs conceding high effort.** Consistent: PDF asks for honesty. Still try at high; just don't bend the bench to hide the loss.
 
 ## 4. Weekend schedule (times US Central, Sidhant's zone)
 
@@ -108,11 +108,13 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 | Sat 8-9 PM | **Tag `v1-frozen`**; smoke test both agents; start full runs (A + B, both agents, low/medium/high) | Config frozen |
 | Overnight | Runs finish | |
 | Sun 8-11 AM | Score; hand-grade 30 answers; label disagreements (retrieval / reading / reasoning / harness) | |
-| Sun 11 AM-3 PM | README: results tables (A, B, weighted + unweighted), interpretation, the three required conclusions | |
-| Sun 3-6 PM | Clean-clone 5-minute test; export unedited coding-agent sessions into the repo; optional Docker | |
-| Sun 6-9 PM | Buffer, final read, share repo | Send |
+| Sun 11 AM-1 PM | README: results tables (A, B, weighted + unweighted), interpretation, the three required conclusions | |
+| Sun 1-3:30 PM | **Web UI**: one page to run a query at an effort level, live trace (searches, fetches, cost meter), answer with clickable citations, Exa side by side | UI demo works |
+| Sun 3:30-5:30 PM | **Deployment**: Docker + compose, hosted demo (Cloud Run per deployment plan), spend guards, k8s notes in README | Hosted URL works |
+| Sun 5:30-7 PM | Clean-clone 5-minute test; export unedited coding-agent sessions into the repo | |
+| Sun 7-9 PM | Buffer, final read, share repo | Send |
 
-Cut line: the hosted API, Cloud Run and k8s are dropped unless everything above is done by Sunday 3 PM.
+Order rule: benchmark + agent structure come first. UI and deployment start only after the README results are in; if those slip, UI and deployment shrink, never the benchmark.
 
 ## 5. Working rules for coding agents
 - Don't start coding until Sidhant gives the go-ahead.

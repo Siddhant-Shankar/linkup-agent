@@ -1,11 +1,27 @@
 # Decisions
 
-A running log of the choices we've made and why. Newest at the bottom.
+A running log of the choices we've made and why, oldest first. Each decision has its own file in `decisions/` and its own git commit, so `git log` reads as the planning history. Entries marked "decided 2026-12-06 (recommended option)" were settled by Claude on Sidhant's behalf, picking the option the planning docs recommended; Sidhant can overturn any of them.
 
-## Request and response shape: copy the docs, don't invent
-
-Our agent should take requests and return responses in the same shape the official docs describe, out of the box. Exa Agent's docs define the request (`query`, `effort`, `outputSchema`, `input.data`) and the response (`output.text`, `output.structured`, `output.grounding`, cost and usage). Linkup's docs define the `/search` and `/fetch` calls our tools wrap.
-
-We're not designing our own format. If someone already uses Exa Agent, they should be able to point the same request at ours and get back something they can read the same way. It also keeps the benchmark fair: both agents get the exact same input, and we compare outputs field by field instead of writing glue code to translate between them.
-
-If the docs are unclear on a field, we ask for the docs (Sidhant has them) rather than guess.
+1. [Plain Python with our own tool-use loop](decisions/01-own-tool-loop.md)
+2. [Effort levels: Exa's price is our hard cap, and one Claude model per level](decisions/02-effort-levels-and-models.md)
+3. [Every field gets a source, and an honest null beats a confident guess](decisions/03-cite-every-field.md)
+4. [Benchmark strategy: the most reliable honest win](decisions/04-benchmark-strategy.md)
+5. [Deadline is Sunday night](decisions/05-deadline.md)
+6. [A weekend schedule replaces the old freeze gates](decisions/06-weekend-schedule.md)
+7. [Request and response shape: copy the docs, don't invent](decisions/07-copy-exa-request-shape.md)
+8. [A usable UI and a real deployment, but after the core](decisions/08-ui-and-deployment-after-core.md)
+9. [Probe their 30 tasks before building, and accept what it shows](decisions/09-probe-sample-tasks.md)
+10. [Exa's prices are confirmed, so the caps stand](decisions/10-exa-prices-confirmed.md)
+11. [Two test sets plus a separate tuning set](decisions/11-test-sets.md)
+12. [Run every task at every effort level, and buy more Exa credit if needed](decisions/12-run-all-efforts.md)
+13. [Output stays valid against the caller's schema; citations go alongside](decisions/13-schema-valid-output-with-citations.md)
+14. [Coding-agent sessions go in the repo, unedited](decisions/14-commit-agent-sessions.md)
+15. [Label every disagreement by its cause](decisions/15-label-disagreements.md)
+16. [The README answers the three required questions directly](decisions/16-readme-three-conclusions.md)
+17. [Handling their task mix](decisions/17-handle-task-mix.md)
+18. [Two cheap extra metrics: freshness and failure rate](decisions/18-extra-metrics.md)
+19. [Deployment plan accepted, but it never delays the benchmark](decisions/19-deployment-plan.md)
+20. [Show the unweighted total next to the weighted one](decisions/20-unweighted-total.md)
+21. [Still try to win at high effort, and report the result as it is](decisions/21-try-at-high-effort.md)
+22. [Raw results and traces are committed, not ignored](decisions/22-commit-raw-results.md)
+23. [Score how answers are made: a calibration metric](decisions/23-calibration-metric.md) (proposed, awaiting Sidhant)
