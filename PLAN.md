@@ -23,7 +23,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 ## 4. Storage design
 - [x] Postgres + Alembic, typed columns and enums, normalized tables, jsonb only in trace_steps.payload
 - [x] ER and request-flow diagrams (Mermaid, docs/diagrams/)
-- [ ] Alembic migrations, written when the build needs the database
+- [x] Alembic migrations 0001-0006, one commit each, upgrade/downgrade/upgrade tested on local Postgres 17 (decision 31; 0005 and 0006 accepted, decision 24 amended)
 - Notes: JSONL fallback when there's no DATABASE_URL. Neon for hosting. No pgvector.
 
 ## 5. Test sets
