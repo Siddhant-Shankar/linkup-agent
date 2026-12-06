@@ -123,3 +123,19 @@ Order rule: benchmark + agent structure come first. UI and deployment start only
 - Keep secrets in `.env` (gitignored): `ANTHROPIC_API_KEY`, `LINKUP_API_KEY`, `EXA_API_KEY`.
 - Save raw results and traces as committed JSONL; the README table is generated from them, never typed by hand.
 - Report losses as plainly as wins.
+
+## 6. How coding agents split the work: Opus orchestrates, Sonnet executes
+
+Set by Sidhant on 2026-12-05. It applies to every build session in this repo from here on.
+
+- **Opus is the orchestrator.** The main Claude Code session runs on Opus. It reads the docs, makes and records design decisions, breaks work into bounded pieces, writes the briefs, reviews what comes back, integrates it, and owns every commit and every `decisions/` entry.
+- **Sonnet subagents do the constrained output work.** Spawn them with `model: sonnet` for bounded tasks that have a clear spec and a checkable result:
+  - drafting a file from a written spec
+  - gold-answer research and other fact lookups
+  - writing tests for a defined interface
+  - mechanical edits across files
+  - running and summarising a probe
+- **Every brief is self-contained.** It states the goal, the input files, the exact output format and path, what is off-limits, and how the result will be checked. Subagents write to the scratchpad or to the one file they were given, never to `decisions/`, `CLAUDE.md` or git.
+- **Opus checks before anything lands.** It checks schema and format on everything a subagent returns and spot-checks facts. It re-asks or fixes by hand rather than committing unchecked subagent output.
+- Run independent subagents in parallel. Don't delegate a task that takes only a handful of tool calls.
+- **Don't confuse this with the agent's runtime models.** This rule is about how the repo gets built. The runtime models (Haiku, Sonnet and Opus per effort level, section 2) are a separate decision and stay unchanged.
