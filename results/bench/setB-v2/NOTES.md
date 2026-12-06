@@ -19,10 +19,12 @@ Run 2026-12-06 on tag `set-b-frozen`, with the agent from `v2-frozen`. Both agen
 
 ## Where our misses come from
 
-1. **The table budget runs out:** 19 cells at low and 14 at medium were never researched.
-2. **Our own citation check removes right answers:** about 16 of the 20 values it removed at low were right, and 15 of 16 at medium. Category words such as "private" or "acquired" and funding rounds written as "Series D, $750M, 2026-10" rarely appear in one quote. Keeping them all would still leave us behind.
-3. **Old quarters in B10:** the batch step took an earlier earnings release, which gave 8 of our wrong cells at low and 13 at medium.
-4. **Reports score 0 in all 6 runs (B29, B30):** the agent put a source title or a sentence or two in the report field, and the check removed 5 of the 6. Exa's reports scored 0.50 to 0.83. This is a harness gap, not a retrieval one.
+Ranked by fields lost at low + medium. A cell is counted once.
+
+1. **Our citation check rejects right answers: about 47 (27 + 20).** About 16 values at low and 15 at medium were removed at the end. Another 11 and 5 were found by the batch search, rejected, and never researched again because the budget ran out. Category words ("acquired"), quarters ("third quarter" against Q3) and rounds written as "Series D, $750M, 2026-10" rarely appear in one quote. Recovering all 47 would give about 333 and 332 fields, still behind Exa.
+2. **Old quarters in B10: 21 (8 + 13).** The batch step took an earlier earnings release. Linkup does return the new one when searched by title.
+3. **The table budget runs out: 17 (8 + 9).** These cells were never found by the batch step and never researched. The check's 16 above also ended this way, so the budget message appears on 19 blank cells at low and 14 at medium.
+4. **Reports score 0 in all 6 runs (B29, B30).** The agent put a source title or a sentence or two in the report field, and the check removed 5 of the 6. Exa's reports scored 0.50 to 0.83. This is a harness gap, not a retrieval one.
 
 The repair turn at low (decision 34) fixed 11 of 19 values for $0.007, all of them right.
 

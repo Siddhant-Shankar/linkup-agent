@@ -72,8 +72,8 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [ ] Label each disagreement: retrieval, reading, reasoning or harness
 
 ## 10. Write-up
-- [ ] README: quickstart, results tables (A, B, weighted and unweighted), interpretation
-- [ ] The three required conclusions: where Linkup's index wins or trails, the most valuable harness change, what Linkup should build next
+- [x] README: quickstart, results tables (A, B, weighted and unweighted), interpretation; awaiting Sidhant's read-through
+- [x] The three required conclusions: where Linkup's index wins or trails, the most valuable harness change, what Linkup should build next
 
 ## 11. Web UI and deployment
 - [ ] One page: query, effort, live trace with a cost meter, cited answers, Exa side by side
