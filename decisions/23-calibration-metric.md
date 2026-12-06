@@ -1,6 +1,6 @@
 # Decision 23: Score how answers are made, not just whether they're right (a calibration metric)
 
-Proposed 2026-12-05 after probe 2, waiting on Sidhant's yes.
+Proposed 2026-12-05 after probe 2. **Accepted by Sidhant on 2026-12-05.** The judge assigns these labels as described in [decision 26](26-judging.md), and they are stored per field in `field_scores` (see [decision 24](24-storage.md)).
 
 The probes showed Exa rarely says "not found". On unanswerable questions it takes a real fact from a nearby page and answers anyway, with high confidence (see `02-probes/README.md`, audit section). Plain right/wrong scoring hides this, and it also treats a careful estimate the same as a stretch. So the judge labels every answer field as one of three types before scoring it:
 

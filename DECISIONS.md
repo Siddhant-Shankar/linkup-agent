@@ -24,4 +24,7 @@ A running log of the choices we've made and why, oldest first. Each decision has
 20. [Show the unweighted total next to the weighted one](decisions/20-unweighted-total.md)
 21. [Still try to win at high effort, and report the result as it is](decisions/21-try-at-high-effort.md)
 22. [Raw results and traces are committed, not ignored](decisions/22-commit-raw-results.md)
-23. [Score how answers are made: a calibration metric](decisions/23-calibration-metric.md) (proposed, awaiting Sidhant)
+23. [Score how answers are made: a calibration metric](decisions/23-calibration-metric.md) (accepted 2026-12-05)
+24. [Storage is Postgres with Alembic, typed columns and normalised tables](decisions/24-storage.md)
+25. [Set B is reweighted toward what the probes showed; freeze by Sunday 9 AM](decisions/25-set-b.md)
+26. [How answers are judged: exact match first, a blind Claude judge for the rest, 30 checked by hand](decisions/26-judging.md)
