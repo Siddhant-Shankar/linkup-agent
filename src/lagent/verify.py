@@ -107,6 +107,38 @@ def digits_in_quote(value, quote: str) -> bool:
     return True
 
 
+# ---- words ----
+_WORD = re.compile(r"[^\W\d_]{3,}")
+_VALUE_STOP = {"the", "and", "for", "inc", "ltd", "plc", "llc", "corp", "corporation", "company", "group",
+               "of", "at", "de", "du", "des", "la", "le", "les", "und", "der", "die", "das", "von"}
+
+
+def _fold(s: str) -> str:
+    """normalize() plus accents removed, so 'Siège' matches 'siege'."""
+    s = unicodedata.normalize("NFKD", normalize(s))
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def words_in_quote(value, quote: str) -> bool:
+    """The value's words (3+ letters, not filler) appear in the quote: all of them for one or two
+    words; for longer values at least 2, or a quarter, whichever is more.
+
+    Catches a quote that is on the page but says nothing about the value, e.g. a headline about
+    other executives cited for "Richard McPhail". True when the value has no such words.
+    """
+    if value is None:
+        return True
+    words = [w for w in _WORD.findall(_fold(str(value))) if w not in _VALUE_STOP]
+    if not words:
+        return True
+    q = set(_WORD.findall(_fold(quote)))
+    hits = sum(1 for w in words if w in q)
+    if len(words) <= 2:   # names: "Daniela Amodei" must not pass on a quote about Dario Amodei
+        return hits == len(words)
+    # Longer values are often spelled out where the page abbreviates ("EVP and CFO"): a backstop only.
+    return hits >= max(2, -(-len(words) // 4))
+
+
 # ---- fields and submissions ----
 def verify_field(ans: FieldAnswer, store: PageStore) -> FieldCheck:
     if ans.field_type == FieldType.NOT_FOUND or ans.value is None:
@@ -128,7 +160,9 @@ def verify_field(ans: FieldAnswer, store: PageStore) -> FieldCheck:
         return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, ans.quote[:200])
     # An estimate is derived, so its digits need not be in the quote; a sourced value's must be.
     if ans.field_type == FieldType.SOURCED and not digits_in_quote(ans.value, ans.quote):
-        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"{ans.value!r} not in quote")
+        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"numbers in {ans.value!r} not in quote")
+    if ans.field_type == FieldType.SOURCED and not words_in_quote(ans.value, ans.quote):
+        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"words of {ans.value!r} not in quote")
     return FieldCheck(ans.field, CitationStatus.VERIFIED)
 
 

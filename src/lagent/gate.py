@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from .context import RunContext
 from .types import FieldType, Submission
@@ -29,6 +30,42 @@ def looks_non_english(query: str) -> bool:
         return True
     hits = sum(1 for w in _WORD_RE.findall(query.lower()) if w in _NON_EN_WORDS)
     return hits >= 2
+
+
+_PRIMARY_SUFFIXES = (
+    ".gov", ".gov.uk", ".gouv.fr", ".europa.eu", ".bund.de", ".admin.ch", "sec.gov", "insee.fr",
+    "annuaire-entreprises.data.gouv.fr", "data.inpi.fr", "handelsregister.de",
+    "unternehmensregister.de", "companieshouse.gov.uk",
+    "find-and-update.company-information.service.gov.uk", "ecb.europa.eu", "federalreserve.gov",
+    "python.org", "nobelprize.org",
+)
+_PRIMARY_LABELS = {"investor", "investors", "ir", "newsroom", "press", "news"}
+
+
+def is_primary(url: str, query: str) -> bool:
+    """True when the URL looks like the subject's own site, an official register, a regulator or a filing."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return False
+    if host.endswith(_PRIMARY_SUFFIXES):
+        return True
+    labels = host.split(".")
+    if len(labels) > 2 and labels[0] in _PRIMARY_LABELS:
+        return True
+    if len(labels) < 2:
+        return False
+    idx = -2
+    if len(labels) >= 3 and 2 <= len(labels[-2]) <= 3 and len(labels[-1]) == 2:
+        idx = -3
+    name = labels[idx]
+    if len(name) < 3:
+        return False
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query, re.IGNORECASE) is not None
 
 
 def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
@@ -62,4 +99,14 @@ def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
                     "This task asks for a current or latest value. Run one search with from_date "
                     f"{since} using change words (appointed, named, steps down, announces, released) "
                     "and check that your answer is still current today."))
+
+    if "t4_confirm" not in st.pushbacks_used and ctx.tier.confirm_check:
+        weak = [a.field for a in sub.answers.values()
+                if a.field_type == FieldType.SOURCED and a.url
+                and not is_primary(a.url, ctx.params.query)]
+        if weak:
+            out.append(("t4_confirm",
+                        f"Confirm {', '.join(weak)} from a primary source (the company's own site, "
+                        "an official register, a regulator or a filing) with one more search, then "
+                        "submit again. Keep the answer if the primary source agrees."))
     return out

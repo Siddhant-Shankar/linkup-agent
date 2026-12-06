@@ -15,6 +15,9 @@ from .ledger import Ledger
 from .trace import Tracer
 
 
+NEW_INPUT_TOKENS = 2000   # rough size of one turn's new tool results, for the reserve estimate
+
+
 class BudgetRefused(RuntimeError):
     """The Ledger refused a Claude call: it would cross the $ cap."""
 
@@ -48,7 +51,10 @@ class LLM:
         cache_read = u.cache_read_input_tokens or 0
         cache_write = u.cache_creation_input_tokens or 0
         cost = claude_cost(model, u.input_tokens, u.output_tokens, cache_read, cache_write)
-        self.ledger.charge_llm(cost, main=main)
+        # The next turn re-reads this whole prompt from cache, adds new tool results, writes similar output.
+        next_est = claude_cost(model, NEW_INPUT_TOKENS, u.output_tokens,
+                               cache_read=u.input_tokens + cache_read + cache_write)
+        self.ledger.charge_llm(cost, main=main, next_estimate=next_est)
         self.tracer.emit(
             "llm_call", purpose=purpose, model=model, effort=effort, turn=self.ledger.turns if main else None,
             input_tokens=u.input_tokens, output_tokens=u.output_tokens,

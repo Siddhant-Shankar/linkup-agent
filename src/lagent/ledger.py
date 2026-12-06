@@ -124,8 +124,13 @@ class Ledger:
             self._refuse("llm", "usd")
         return ok
 
-    def charge_llm(self, cost: Decimal, main: bool = False) -> None:
+    def charge_llm(self, cost: Decimal, main: bool = False, next_estimate: Decimal | None = None) -> None:
+        """T8: keep about 1.5x the next main turn's likely cost back for the final submit turn.
+
+        next_estimate (from llm.turn) prices the next turn with the prefix read from cache; without it,
+        the last turn's own cost is used, which overstates it when that turn wrote the cache.
+        """
         self.llm_usd += cost
         if main:
-            # T8: keep about 1.5x the last main turn's cost back for the final submit turn.
-            self.reserve = max(self.tier.reserve_usd, (D("1.5") * cost).quantize(D("0.000001")))
+            basis = next_estimate if next_estimate is not None else cost
+            self.reserve = max(self.tier.reserve_usd, (D("1.5") * basis).quantize(D("0.000001")))

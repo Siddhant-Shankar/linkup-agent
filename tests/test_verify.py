@@ -118,6 +118,33 @@ def test_scaled_numbers():
     assert digits_in_quote("Dario Amodei", "no digits needed")
 
 
+def test_words_in_quote():
+    from lagent.verify import words_in_quote
+    headline = ("Ann-Marie Campbell Promoted to President and COO; Jordan Broggi Appointed as EVP and CFO; "
+                "Ted Decker Continues as Chair of the Board")
+    assert not words_in_quote("Richard McPhail", headline)
+    assert words_in_quote("Ted Decker", headline)
+    assert words_in_quote("New York City", "Headquarters: New York, New York")
+    assert words_in_quote("Senior Vice President of Hardware Engineering at Apple",
+                          "John Ternus, senior vice president of Hardware Engineering, will become Apple's next CEO")
+    assert words_in_quote("Smith+Nephew plc", "Rogers joins Baxter from Smith+Nephew plc, where he has served as CFO")
+    assert words_in_quote("Siège social", "Adresse du siege social : 15 rue des Halles")
+    assert words_in_quote("2026-11-09", "anything")   # no words: the digit check covers it
+    assert words_in_quote("Executive vice president (EVP) and chief financial officer (CFO)",
+                          "McPhail joined the company in 2005 and was named EVP and CFO in September 2019")
+    assert not words_in_quote("Executive vice president and chief financial officer",
+                              "The bakery opened its second shop in the Marais in 2019")
+
+
+def test_value_words_not_in_quote_fails(store):
+    c = verify_field(fa("Daniela Amodei", quote="Dario Amodei is the co-founder and Chief Executive Officer of Anthropic."),
+                     store)
+    assert c.status == CS.VALUE_NOT_IN_QUOTE  # a shared surname is not enough for a two-word name
+    c = verify_field(fa("Jack Clark", quote="Dario Amodei is the co-founder and Chief Executive Officer of Anthropic."),
+                     store)
+    assert c.status == CS.VALUE_NOT_IN_QUOTE and "words" in c.detail
+
+
 def test_estimate_skips_digit_check(store):
     q = "The company employed roughly 4,700 people as of September 2026."
     assert verify_field(fa("about 5,000", quote=q, ft=FieldType.ESTIMATE), store).status == CS.VERIFIED

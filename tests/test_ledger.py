@@ -145,6 +145,13 @@ def test_charge_llm_main_sets_reserve():
     assert led2.reserve == D("0.001")
 
 
+def test_charge_llm_uses_next_turn_estimate():
+    led, _, _ = make("medium")
+    led.charge_llm(D("0.024"), main=True, next_estimate=D("0.010"))
+    assert led.reserve == D("0.015")  # 1.5 x the cache-read estimate, not 1.5 x the cache-writing turn
+    assert led.llm_usd == D("0.024")
+
+
 def test_charge_llm_not_main_leaves_reserve():
     led, _, _ = make()
     led.charge_llm(D("0.01"), main=False)

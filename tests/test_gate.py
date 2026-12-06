@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from lagent.config import TIERS
 from lagent.context import LoopState, SearchRecord
-from lagent.gate import check_submission, is_current, looks_non_english
+from lagent.gate import check_submission, is_current, is_primary, looks_non_english
 from lagent.ledger import Ledger
 from lagent.types import FieldAnswer, FieldType, Submission
 
@@ -114,3 +114,51 @@ def test_early_returns():
     ctx.ledger.turns = ctx.tier.max_turns - 1
     assert ctx.ledger.must_stop()
     assert check_submission(sub(OK), ctx) == []
+
+
+def sub_urls(*pairs):
+    """pairs of (field_type, url)."""
+    return Submission({f"f{i}": FieldAnswer(field=f"f{i}", field_type=t, url=u)
+                       for i, (t, u) in enumerate(pairs)})
+
+
+def test_is_primary():
+    q = "Who is the CFO of Shopify"
+    assert is_primary("https://www.sec.gov/Archives/edgar/data/1/10k.htm", q)
+    assert is_primary("https://www.shopify.com/investors", q)
+    assert is_primary("https://investor.anthropic.com/x", q)
+    assert not is_primary("https://startupcfo.ca/who-is", q)
+    assert is_primary("https://www.insee.fr/fr/statistiques", q)
+    assert not is_primary("https://en.wikipedia.org/wiki/X", q)
+    assert is_primary("https://www.bbc.co.uk/news", "Latest headline from BBC")
+    assert not is_primary("https://fortune.com/x", "Who is the CFO of Datadog")
+
+
+BAD = "https://startupcfo.ca/who-is"
+GOOD = "https://www.shopify.com/investors"
+
+
+def test_confirm_high_only():
+    q = "Who is the CFO of Shopify"
+    ctx = make_ctx(q, effort="high")
+    assert keys(check_submission(sub_urls((OK, BAD)), ctx)) == ["t4_confirm"]
+    for effort in ("low", "medium"):
+        assert check_submission(sub_urls((OK, BAD)), make_ctx(q, effort=effort)) == []
+
+
+def test_confirm_not_when_primary_or_other_types():
+    q = "Who is the CFO of Shopify"
+    assert check_submission(sub_urls((OK, GOOD)), make_ctx(q, effort="high")) == []
+    est = sub_urls((FieldType.ESTIMATE, BAD), (NF, BAD))
+    assert "t4_confirm" not in keys(check_submission(est, make_ctx(q, effort="high")))
+
+
+def test_confirm_skipped_and_names_only_weak_fields():
+    q = "Who is the CFO of Shopify"
+    s = sub_urls((OK, GOOD), (OK, BAD), (OK, BAD))
+    ctx = make_ctx(q, effort="high")
+    msg = check_submission(s, ctx)[0][1]
+    assert msg.startswith("Confirm f1, f2 from a primary source")
+    assert "f0" not in msg
+    ctx.state.pushbacks_used = {"t4_confirm"}
+    assert check_submission(s, ctx) == []
