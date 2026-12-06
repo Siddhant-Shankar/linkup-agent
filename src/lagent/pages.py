@@ -54,6 +54,17 @@ class PageStore:
             return page.text
         return self.snippets.get(norm_url(url))
 
+    def texts_for(self, url: str) -> list[str]:
+        """Every text a quote for this URL may match: the fetched page and the search snippet."""
+        out = []
+        page = self.get(url)
+        if page is not None and page.text:
+            out.append(page.text)
+        snip = self.snippets.get(norm_url(url))
+        if snip:
+            out.append(snip)
+        return out
+
     @property
     def pages(self) -> list[Page]:
         return list(self._pages.values())
