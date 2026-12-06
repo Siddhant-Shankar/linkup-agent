@@ -1,0 +1,71 @@
+# Plan
+
+The main steps, whether each is done, and notes. Sessions tick items off here as they finish them.
+
+## 1. Understand the task
+- [x] Problem statement, sample tasks and plain-language explanation saved
+- [x] Benchmark design: what other search-agent benchmarks measure
+- Notes: the deadline is Sunday night. Their 30 sample tasks have no enrichment, so we bring our own (Set B).
+
+## 2. Find where we win (probes)
+- [x] Their 30 tasks: Linkup quick agent 28/30 vs Exa 26/30, at about half the cost per right answer
+- [x] Job changes, unanswerable questions, 20-company table
+- [x] Audited Exa's "wrong" answers against its own sources
+- Notes: our clearest win is honesty ("not found" instead of a confident but unsupported answer). Tables are accurate and fully cited but cost 8x Exa's, which needs fixing. Always run the question as typed as the first search.
+
+## 3. Decisions
+- [x] Decisions 1-23 committed on master
+- [x] Decisions 24-26 (storage, Set B mix, judging) on design/storage-and-set-b
+- [ ] Section 6 (Opus/Sonnet orchestration) in the main CLAUDE.md
+- [x] Decisions 24-26 added to DECISIONS.md; 23 marked accepted
+- Notes: no backdated commits. Commits go under the personal account, with Claude co-author trailers removed (attribution off in .claude/settings.json).
+
+## 4. Storage design
+- [x] Postgres + Alembic, typed columns and enums, normalized tables, jsonb only in trace_steps.payload
+- [x] ER and request-flow diagrams (Mermaid, docs/diagrams/)
+- [ ] Alembic migrations, written when the build needs the database
+- Notes: JSONL fallback when there's no DATABASE_URL. Neon for hosting. No pgvector.
+
+## 5. Test sets
+- [x] Set A: their 30 tasks with dated gold answers
+- [x] Set B: 30 tasks drafted, quote check run
+- [x] Commit Set B and the quote fixes
+- [ ] Re-check the run-day values (Starling, CRED, FIS, UBS, Euronext, HBX, Herbalife, Infosys, General Dynamics, Dimon, Novakovic) and the sec.gov quotes by eye
+- [ ] Freeze: tag set-b-frozen
+
+## 6. Repo housekeeping
+- [x] Rename master to main
+- [x] Install gh, create a private GitHub repo, open the PR for the design branch, merge it
+- [x] Delete commit-decisions.ps1
+
+## 7. Build the agent (BUILD.md milestones)
+- [ ] M0-M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29
+- [ ] outputSchema + per-field citations, calibration labels
+- [ ] Medium and high effort tiers
+- [ ] Batched table filling (target: 20 rows for $0.05 or less)
+- [ ] Postgres storage per decision 24
+- [ ] Tag v1-frozen
+- Notes: build in Claude Code on the laptop (the cloud can't reach Linkup). Opus orchestrates, Sonnet subagents do bounded work.
+
+## 8. Benchmark runs
+- [ ] Exa API key in .env, plus about $37 of credit (second account or ask the hiring manager)
+- [ ] Set A and Set B, both agents, low/medium/high
+- [ ] Measure Exa latency through the API (the connector hid it)
+
+## 9. Scoring and analysis
+- [ ] Exact match, blind judge, calibration score, about 30 hand checks
+- [ ] Label each disagreement: retrieval, reading, reasoning or harness
+
+## 10. Write-up
+- [ ] README: quickstart, results tables (A, B, weighted and unweighted), interpretation
+- [ ] The three required conclusions: where Linkup's index wins or trails, the most valuable harness change, what Linkup should build next
+
+## 11. Web UI and deployment
+- [ ] One page: query, effort, live trace with a cost meter, cited answers, Exa side by side
+- [ ] Docker, Neon Postgres, Cloud Run demo with spend guards
+- Notes: comes after the benchmark and README. Shrinks if time runs short; the benchmark never does.
+
+## 12. Hand-in
+- [ ] Export the Claude Code sessions (raw JSONL plus /export) into sessions/, scanned for keys
+- [ ] Clean-clone 5-minute test
+- [ ] Send the repo
