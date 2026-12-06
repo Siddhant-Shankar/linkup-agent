@@ -40,10 +40,7 @@ coverage.xml
 # --- Notebooks ---
 .ipynb_checkpoints/
 
-# --- Run outputs (benchmark runs, logs, scratch) ---
-runs/
-outputs/
-results/raw/
+# --- Logs and scratch (raw results and traces ARE committed) ---
 logs/
 *.log
 tmp/
