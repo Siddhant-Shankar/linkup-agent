@@ -43,7 +43,8 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] M0: skeleton, Linkup client, config and prices, ledger, LLM gateway, `lagent ping` (trace.py and recorder.py reviewed: sound)
 - [x] M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29 (all right; $0.012, $0.012, $0.016)
 - Build split (CLAUDE.md section 6, from 2026-12-06): Opus wrote verify, reader.trim, context, prompts, agent; the builder subagent (Sonnet) wrote gate, tools, cli and the ledger tests, each reviewed before commit. `.claude/builder.md` is not under `.claude/agents/`, so it isn't registered as an agent type; builders run as general-purpose on Sonnet with its instructions in the brief.
-- [ ] outputSchema + per-field citations, calibration labels
+- [x] M2: citation verifier and calibration types; 10 of 10 unanswerable and false-premise tasks come back not_found, no invented value ($0.144 for 10, median 17 s; results/m2_unanswerable_low.jsonl)
+- [ ] M3: outputSchema + per-field citations in Exa's response shape
 - [ ] Medium and high effort tiers
 - [ ] Batched table filling (target: 20 rows for $0.05 or less)
 - [ ] Postgres storage per decision 24

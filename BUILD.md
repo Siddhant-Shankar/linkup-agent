@@ -84,9 +84,9 @@ Tick each box only when its "done when" test passes. Paste that test's output in
 Then stop and show Sidhant the three answers and one trace.
 
 ### M2. Citation verifier and calibration types (about 60 min)
-- [ ] `verify.py` as specified above, plus `field_types` in `submit_answer`
-- [ ] The prompt tells the model to quote verbatim and to use `estimate` only when the question allows one ("approximately", or a figure that is never published), always with the basis
-- [ ] Unit tests with saved page fixtures and no network: exact quote passes; paraphrase fails; URL not seen fails; number not in quote fails; curly quotes and whitespace pass
+- [x] `verify.py` as specified above, plus `field_types` in `submit_answer`
+- [x] The prompt tells the model to quote verbatim and to use `estimate` only when the question allows one ("approximately", or a figure that is never published), always with the basis
+- [x] Unit tests with saved page fixtures and no network: exact quote passes; paraphrase fails; URL not seen fails; number not in quote fails; curly quotes and whitespace pass
 
 **Done when:** `uv run pytest tests/test_verify.py` passes. Then run the 10 unanswerable and false-premise tasks in `02-probes/probe2_tasks.jsonl`. All 10 must come back `not_found` or "premise is wrong", with no invented value (probe 2 got 10 of 10, so this must not regress).
 
