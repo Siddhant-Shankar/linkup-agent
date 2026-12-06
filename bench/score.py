@@ -623,6 +623,8 @@ def render_markdown(summary: dict, sweep: str = "") -> str:
         body = []
         for g in groups:
             for cat, c in g["categories"].items():
+                if not c.get("tasks"):   # a category this agent and effort never ran
+                    continue
                 body.append([cat, g["agent"], g["effort"]] + [_fmt(c.get(k), t) for k, _, t in _COLS])
         out += [_table(["category", "agent", "effort"] + [h for _, h, _ in _COLS], body), ""]
     sc = summary.get("scoring") or {}

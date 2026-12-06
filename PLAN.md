@@ -57,11 +57,13 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 
 ## 8. Benchmark runs
 - [ ] Exa API key in .env, plus about $37 of credit (second account or ask the hiring manager)
-- [ ] Set A and Set B, both agents, low/medium/high
-- [ ] Measure Exa latency through the API (the connector hid it)
+- [x] Benchmark runner, Exa client, scorer and blind judge (decision 32); dry run on Set A tasks 1, 2, 29 at low (+ task 1 at medium), all stages working (results/bench/dryrun-2026-12-06)
+- [ ] Set A and Set B, both agents, low/medium/high (needs v1-frozen, Set B frozen, and Sidhant's go-ahead: worst case about $37.50 for Set A alone)
+- [x] Measure Exa latency through the API (the connector hid it): about 13 s at low and medium on short lookups (dry run)
 
 ## 9. Scoring and analysis
-- [ ] Exact match, blind judge, calibration score, about 30 hand checks
+- [x] Exact match, blind judge, calibration score (bench/score.py)
+- [ ] About 30 hand checks (decision 26 step 3)
 - [ ] Label each disagreement: retrieval, reading, reasoning or harness
 
 ## 10. Write-up
