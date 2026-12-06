@@ -48,7 +48,7 @@ agent_kind = _enum("agent_kind", AGENT_KIND)
 run_status = _enum("run_status", RUN_STATUS)
 run_origin = _enum("run_origin", RUN_ORIGIN)
 field_type = _enum("field_type", FIELD_TYPE)
-step_kind = _enum("step_kind", STEP_KIND_0003)
+step_kind = _enum("step_kind", STEP_KIND)
 answer_type = _enum("answer_type", ANSWER_TYPE)
 citation_status = _enum("citation_status", CITATION_STATUS)
 
