@@ -52,7 +52,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [ ] Medium and high effort tiers
 - [x] Batched table filling (target: 20 rows for $0.05 or less): 19 of 20 rows right, none wrong, $0.0441 (decision 30, results/m5_table_low_v3.json). Builder subagents wrote the row ledgers, table results and table stages from Opus briefs; Opus wrote the table spec, the batch prompt, the waves fix and the scorer
 - [x] Postgres storage per decision 24: `lagent run/task/batch` also write each run to Postgres when DATABASE_URL is set (lagent/db/store.py); without it, JSONL traces only (the JSONL copy of the tables is not built)
-- [ ] Tag v1-frozen: the Set A sweep ran on commit 51e6517, so run `git tag v1-frozen 51e6517` (skipped while Sidhant was away: .claude/settings.json is invalid JSON, so it would likely have asked for approval)
+- [x] Tag v1-frozen, on 51e6517, the commit the Set A sweep ran on (tagged after the sweep)
 - Notes: build in Claude Code on the laptop (the cloud can't reach Linkup). Opus orchestrates, Sonnet subagents do bounded work.
 
 ## 8. Benchmark runs

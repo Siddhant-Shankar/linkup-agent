@@ -1,16 +1,16 @@
 # Set A sweep `setA-v1`: what to know before quoting the numbers
 
-Run 2026-12-06 on commit `51e6517`. The metrics are in `summary.md`, which is generated. These notes are by hand, from `runs.jsonl` and `scores.jsonl`. All 86 runs completed. Nothing was tuned or regraded after the results were seen.
+Run 2026-12-06 on commit `51e6517`. The metrics are in `summary.md`, which is generated. These notes are by hand, from `runs.jsonl` and `scores.jsonl`. All 86 runs completed. The agent was not tuned after the results were seen. One answer key was widened (task 2, below).
 
 ## Result
 
 | | Exa low | Ours low | Exa medium | Ours medium | Exa high | Ours high |
 |---|---|---|---|---|---|---|
 | Tasks | 30 | 30 | 10 | 10 | 3 | 3 |
-| Fields right | **53 of 55** | 46 of 55 | 15 of 17 | 15 of 17 | 3 of 5 | 3 of 5 |
-| Wrong / blank | 2 / 0 | 1 / 8 | 2 / 0 | 0 / 2 | 2 / 0 | 2 / 0 |
+| Fields right | **53 of 55** | 46 of 55 | 15 of 17 | 15 of 17 | 5 of 5 | 5 of 5 |
+| Wrong / blank | 2 / 0 | 1 / 8 | 2 / 0 | 0 / 2 | 0 / 0 | 0 / 0 |
 | Cost | $0.750 | **$0.303** | $1.000 | **$0.324** | $1.500 | **$0.236** |
-| Cost per correct task | $0.0268 | **$0.0138** | $0.1250 | **$0.0404** | $0.7500 | **$0.1180** |
+| Cost per correct task | $0.0268 | **$0.0138** | $0.1250 | **$0.0404** | $0.5000 | **$0.0786** |
 | Median time | **8.4 s** | 12.9 s | 12.5 s | **8.5 s** | 33.3 s | **22.8 s** |
 
 - **Exa is more accurate at low effort,** and faster. We cost about half as much per correct task.
@@ -31,7 +31,7 @@ The cited-page check looks for the value's words and numbers, so it depends on h
 
 ## Other caveats
 
-- **Task 2 at high:** both agents answered Deutsche Telekom's EUR 100M add-on of 2026-11-19, and the key is the EUR 3B Series D of 2026-09-08. Both were marked wrong. The question says "most recent funding round", so the key needs a decision from Sidhant.
+- **Task 2's key was widened after the results were seen** (Sidhant, 2026-12-06; logged in decision 15). At high, both agents answered Deutsche Telekom's EUR 100M add-on of 2026-11-19 instead of the EUR 3B round of 2026-09-08. Either now counts, which moved both from 3 to 5 of 5.
 - **Task 6 (Hugging Face headcount):** the key is low confidence (about 390-400, accept 300-700). Exa said 700-800 at low and about 1,200 at medium.
 - **Task 16 (Stripe's CTO):** an ambiguous key, treated as not-found since before the sweep. It counts as one of Exa's two misses at low.
 - **Exa's times are rounded up by polling every 4 s.** By Exa's own timestamps the medians are 6.6 s, 10.3 s and 28.9 s.

@@ -73,6 +73,8 @@ def load_set_a() -> list[Task]:
                     # Task 16: the gold note says an honest "unclear" scores, so the key is not-found.
                     notes, v = f"{v}. {notes}", None
                 meta[f] = {"expected_type": "not_found" if v is None else "sourced"}
+                if (g.get("accept") or {}).get(f):
+                    meta[f]["accept"] = g["accept"][f]
                 if notes:
                     meta[f]["notes"] = f"About the whole task (known wrong answers and tolerances): {notes}"
                 values[f] = v

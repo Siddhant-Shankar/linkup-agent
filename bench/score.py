@@ -286,9 +286,36 @@ def _judge_result(f: GoldField, task: Task, res: dict) -> dict:
     return {"score": res["score"], "judge_type": res.get("type")}
 
 
-async def judge_sweep(judge_client, tasks_by_key: dict[str, Task], groups: dict[tuple[str, str], dict], seed: int):
+def _accept_text(f: GoldField) -> str | None:
+    """What the judge reads beside the key: accepted alternatives, then Set A's task notes."""
+    m = f.meta or {}
+    return "\n".join(x for x in (m.get("accept"), m.get("notes")) if x) or None
+
+
+def _item_key(f: GoldField, task: Task) -> str:
+    """Changes when the key, its notes or the rubric change, so an old judgment is not reused for a new key."""
+    body = [f.gold, _accept_text(f), task.rubric if f.kind == "rubric" else None]
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def stored_result(stored: list[dict], tkey: str, effort: str, agent: str, f: GoldField, task: Task, value: Any):
+    """An earlier judgment of this same answer against this same key, else None. Re-scoring must not
+    re-judge answers that did not change: the judge could grade them differently the second time."""
+    key = _item_key(f, task)
+    for j in reversed(stored):
+        it = (j.get("items") or {}).get(f.path)
+        if (j["task_key"], j["effort"]) == (tkey, effort) and it and it["key"] == key \
+                and agent in it["answers"] and it["answers"][agent] == value:
+            res = (j["results"].get(f.path) or {}).get(agent)
+            if res:
+                return res
+    return None
+
+
+async def judge_sweep(judge_client, tasks_by_key: dict[str, Task], groups: dict[tuple[str, str], dict], seed: int,
+                      stored: list[dict] | None = None):
     """groups: (task_key, effort) -> {"agents": {agent: values}, "open": {agent: [path]}}.
-    Returns (results {(task_key, effort, agent, path): dict}, judgments [dict], cost)."""
+    Returns (results {(task_key, effort, agent, path): dict}, new judgments [dict], their cost)."""
     results: dict[tuple, dict | None] = {}
     judgments: list[dict] = []
     cost = Decimal(0)
@@ -298,9 +325,20 @@ async def judge_sweep(judge_client, tasks_by_key: dict[str, Task], groups: dict[
         nonlocal cost
         task = tasks_by_key[tkey]
         fields = {f.path: f for f in flatten_gold(task)}
-        paths = sorted({p for ps in g["open"].values() for p in ps}, key=list(fields).index)
+        todo: dict[str, list[str]] = {}
+        for a, ps in g["open"].items():
+            for p in ps:
+                old = stored_result(stored or [], tkey, effort, a, fields[p], task,
+                                    _judge_value(fields[p].kind, g["agents"][a].get(p)))
+                if old:
+                    results[(tkey, effort, a, p)] = _judge_result(fields[p], task, old)
+                else:
+                    todo.setdefault(a, []).append(p)
+        if not todo:
+            return
+        paths = sorted({p for ps in todo.values() for p in ps}, key=list(fields).index)
         items = [JudgeItem(id=p, kind=fields[p].kind, gold=fields[p].gold,
-                           accept=(fields[p].meta or {}).get("accept") or (fields[p].meta or {}).get("notes"),
+                           accept=_accept_text(fields[p]),
                            answers={a: _judge_value(fields[p].kind, vals.get(p)) for a, vals in g["agents"].items()},
                            rubric=task.rubric if fields[p].kind == "rubric" else None) for p in paths]
         agents = sorted(g["agents"])
@@ -312,15 +350,17 @@ async def judge_sweep(judge_client, tasks_by_key: dict[str, Task], groups: dict[
             judgments.append({"task_key": tkey, "effort": effort, "label_map": {}, "results": {}, "model": None,
                               "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "raw_text": "",
                               "errors": [f"judge call failed: {type(exc).__name__}: {exc}"]})
-            for a, ps in g["open"].items():
+            for a, ps in todo.items():
                 for p in ps:
                     results[(tkey, effort, a, p)] = None
             return
         cost += j.cost_usd
         judgments.append({"task_key": tkey, "effort": effort, "label_map": j.label_map, "results": j.results,
                           "model": j.model, "input_tokens": j.input_tokens, "output_tokens": j.output_tokens,
-                          "cost_usd": float(j.cost_usd), "raw_text": j.raw_text, "errors": j.errors})
-        for a, ps in g["open"].items():
+                          "cost_usd": float(j.cost_usd), "raw_text": j.raw_text, "errors": j.errors,
+                          "items": {it.id: {"key": _item_key(fields[it.id], task), "answers": it.answers}
+                                    for it in items}})
+        for a, ps in todo.items():
             for p in ps:
                 res = j.results.get(p, {}).get(a)
                 results[(tkey, effort, a, p)] = _judge_result(fields[p], task, res) if res else None
@@ -404,8 +444,9 @@ def _status(score: float | None, value: Any, gold: Any, method: str) -> str:
     return "blank" if _blank(value) and not _blank(gold) else "wrong"
 
 
-async def score_records(records: list[dict], tasks: list[Task], *, judge_client=None, fetch=None, seed: int = 7):
-    """-> (score rows, judgments, scoring cost dict)."""
+async def score_records(records: list[dict], tasks: list[Task], *, judge_client=None, fetch=None, seed: int = 7,
+                        stored: list[dict] | None = None):
+    """-> (score rows, new judgments, scoring cost dict). stored: judgments from earlier scorings, reused."""
     latest = latest_records(records)
     tasks_by_key = {t.key: t for t in tasks}
     sets_agents: dict[str, set] = defaultdict(set)
@@ -455,7 +496,7 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
     judgments: list[dict] = []
     judge_cost = Decimal(0)
     if judge_client is not None and groups:
-        results, judgments, judge_cost = await judge_sweep(judge_client, tasks_by_key, groups, seed)
+        results, judgments, judge_cost = await judge_sweep(judge_client, tasks_by_key, groups, seed, stored)
         for row in rows:
             if row["method"] != "judge_skipped":
                 continue
@@ -470,7 +511,6 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
 
     # citations: the same check for both agents
     texts: dict[str, str | None] = {}
-    live_before = getattr(fetch, "live_fetches", None)
     if fetch is not None:
         want = sorted({u for row in rows if row["kind"] in ("scalar", "cell") and row["value"] is not None
                        and row["method"] != "no_run" for u in meta[id(row)]["urls"]})
@@ -510,10 +550,7 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
         if row["value"] is None and row["score"] == 1.0:
             row["status"] = "right"
 
-    if fetch is not None:
-        n = (fetch.live_fetches - (live_before or 0)) if live_before is not None else len(texts)
-    else:
-        n = 0
+    n = len(texts)   # distinct cited pages, at full price even when this scoring read them from the cache
     scoring = {"judge_usd": float(judge_cost), "citation_fetch_usd": float(n * linkup_cost("fetch")),
                "citation_fetches": n}
     return rows, judgments, scoring
@@ -657,7 +694,12 @@ async def run_scoring(sweep: str, *, root: Path = RESULTS, tasks: list[Task] | N
     records = load_runs(d)
     if tasks is None:
         tasks = load_tasks(sorted({r["set"] for r in records}))
-    rows, judgments, scoring = await score_records(records, tasks, judge_client=judge_client, fetch=fetch, seed=seed)
+    jp = d / "judgments.jsonl"
+    stored = [json.loads(x) for x in jp.read_text(encoding="utf-8").splitlines() if x.strip()] if jp.exists() else []
+    rows, new, scoring = await score_records(records, tasks, judge_client=judge_client, fetch=fetch, seed=seed,
+                                             stored=stored)
+    judgments = stored + new   # append-only: every judgment ever paid for, and its cost
+    scoring["judge_usd"] = sum(float(j.get("cost_usd") or 0) for j in judgments)
     summary = summarize(rows, records, scoring)
     _write_jsonl(d / "scores.jsonl", rows)
     _write_jsonl(d / "judgments.jsonl", judgments)

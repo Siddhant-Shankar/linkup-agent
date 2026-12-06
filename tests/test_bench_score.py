@@ -362,3 +362,45 @@ def test_set_a_notes_reach_the_judge_but_never_the_rule_scorer():
     assert rule(revenue, "115782000000")[0] is None and rule(revenue, "57006000000")[0] == 0.0
     ok = {"set": "A", "task_id": "1", "agent": "exa", "effort": "low", "status": "completed"}
     assert list(latest_records([ok, {**ok, "status": "out_of_credit"}]).values()) == [ok]
+
+
+async def test_rescoring_reuses_judgments_until_the_key_or_the_answer_changes(tmp_path):
+    t = Task(set="A", id="1", category="c", scoring="fields", request={"query": "Q"}, gold={"role": "chief of staff"},
+             gold_meta={"role": {}})
+    runs = [{**rec(t, a, {"role": v})} for a, v in (("linkup", "head of staff"), ("exa", "boss"))]
+    (tmp_path / "sw").mkdir()
+    runs_file = tmp_path / "sw" / "runs.jsonl"
+
+    class Judge:
+        n = 0
+
+        def __init__(self):
+            self.messages = self
+
+        async def create(self, **kw):
+            Judge.n += 1
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text=json.dumps({"items": {"role": {
+                    "A": {"score": 1, "type": "fact"}, "B": {"score": 1, "type": "fact"}}}}))],
+                stop_reason="end_turn", usage=SimpleNamespace(input_tokens=1, output_tokens=1,
+                                                              cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+    async def score():
+        runs_file.write_text("\n".join(json.dumps(r) for r in runs) + "\n", encoding="utf-8")
+        await S.run_scoring("sw", root=tmp_path, tasks=[t], judge_client=Judge())
+        return Judge.n
+
+    assert await score() == 1
+    assert await score() == 1                                  # nothing changed: no new call
+    runs[0]["structured"] = {"role": "aide"}
+    assert await score() == 2                                  # a new answer is judged
+    t.gold_meta["role"]["accept"] = "an aide counts as well here, the note now says so"
+    assert await score() == 3                                  # a new key is judged
+
+
+def test_task_2_accepts_either_round():
+    from bench.model import load_set_a
+    amount, date = S.flatten_gold(next(t for t in load_set_a() if t.id == "2"))
+    assert S.rule_score(date, "2026-09-08")[0] == 1.0 and S.rule_score(date, "November 19, 2026")[0] == 1.0
+    assert S.rule_score(amount, "110000000")[0] == 1.0
+    assert S.rule_score(amount, "EUR 1.7B")[0] is None and "Deutsche Telekom" in S._accept_text(amount)
