@@ -19,6 +19,10 @@ When a value fails the citation check at low, the agent gets one turn to give a 
 
 Code: `_repair_quotes` in `src/lagent/agent.py`. This is the version tagged `v2-frozen`.
 
+## Result on Set A at low (post-hoc)
+
+48 of 55 fields right for $0.307, against 46 of 55 for $0.303 with `v1-frozen`. 6 repair turns fixed 2 values, both right, for $0.0037. Other answers also moved between runs, by as much as the gain. Details: `results/bench/setA-v2/NOTES.md`.
+
 ## Limits
 
 - It was built after seeing Set A, so any Set A result with it is post-hoc. Set B is its first fair test.

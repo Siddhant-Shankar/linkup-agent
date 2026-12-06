@@ -60,7 +60,8 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] Benchmark runner, Exa client, scorer and blind judge (decision 32); dry run on Set A tasks 1, 2, 29 at low (+ task 1 at medium), all stages working (results/bench/dryrun-2026-12-06)
 - [x] Set A, both agents: low on 30 tasks, medium on 10, high on 3; 86 of 86 runs completed, Exa $3.25, ours $0.86. At low Exa got 53 of 55 fields, ours 46, at about half the cost per correct task (results/bench/setA-v1, read NOTES.md first)
 - [x] Citation check v2 (decision 33): numbers and dates compared by value, in the agent and the scorer. Same Set A runs re-scored beside v1: ours 47 of 55 at low (was 46) and 16 of 17 at medium (was 15), Exa unchanged; our citation precision lead at low and medium is gone (summary_v2.md)
-- [ ] 6 right answers on Set A are still removed because their quotes don't contain the value: decide on a repair turn at low before Set B
+- [x] One repair turn at low, for a better quote only (decision 34), tagged v2-frozen
+- [x] Set A at low with v2-frozen, ours only, **post-hoc**: 48 of 55 fields for $0.307 (v1-frozen: 46 for $0.303). The repair fixed 2 values; run-to-run changes are as large (results/bench/setA-v2/NOTES.md)
 - [ ] Hand-check citations before quoting citation precision or calibration (the page check is still loose)
 - [ ] Set B, both agents, low/medium/high (needs the Set B freeze and Sidhant's go-ahead)
 - [x] Measure Exa latency through the API (the connector hid it): about 13 s at low and medium on short lookups (dry run)

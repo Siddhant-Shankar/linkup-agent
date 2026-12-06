@@ -423,6 +423,18 @@ def test_replay_restores_only_what_check_v2_accepts(tmp_path):
     assert new["citations"]["population"]["field_type"] == "sourced"
 
 
+def test_replay_ignores_a_failed_repair_quote(tmp_path):
+    """Set A task 2 in setA-v2: the repair quoted "Published: 2026-09-08", which is not on the page."""
+    t = Task(set="A", id="2", category="c", scoring="fields", gold={"date": "2026-09-08"}, request={"query": "Q"})
+    r = rec(t, "linkup", {"date": None})
+    r.update(run_id="tr", request=t.request, citations={"date": {"reason": "unverified (value_not_in_quote): x"}})
+    base = {"kind": "verify", "row_index": None, "field": "date", "value": "2026-09-08", "field_type": "sourced"}
+    (tmp_path / "tr.jsonl").write_text("\n".join(json.dumps(base | e) for e in (
+        {"quote": "Mistral AI on Tuesday said it has raised money"},
+        {"quote": "Published: 2026-09-08", "stage": "repair", "status": "quote_not_on_page"})), encoding="utf-8")
+    assert S.replay_check([r], 2, tmp_path)[0]["structured"] == {"date": None}
+
+
 def test_page_check_versions():
     page = ["Cresta was bought for $2.7B on 2026-11-02."]
     for value in ("Approximately $2.7 billion", "November 2, 2026"):

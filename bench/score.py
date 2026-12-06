@@ -431,7 +431,9 @@ def replay_check(records: list[dict], version: int, traces: Path) -> list[dict]:
             out.append(r)
             continue
         events = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-        last = {e["field"]: e for e in events if e["kind"] == "verify" and e.get("row_index") is None}
+        # A repair quote (decision 34) that failed may not be on the page, so it can never bring a value back.
+        last = {e["field"]: e for e in events if e["kind"] == "verify" and e.get("row_index") is None
+                and e.get("stage") != "repair"}
         r = json.loads(json.dumps(r))
         props = (r["request"].get("outputSchema") or {}).get("properties") or {}
         for k in gone:
