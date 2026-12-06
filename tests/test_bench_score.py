@@ -440,3 +440,16 @@ def test_page_check_versions():
     for value in ("Approximately $2.7 billion", "November 2, 2026"):
         assert S.check_citation(value, page, ["u"], 1)[0] == "unsupported"
         assert S.check_citation(value, page, ["u"], 2)[0] == "supported"
+
+
+def test_every_set_b_cell_finds_its_notes_and_dropped_cells_are_not_scored():
+    from bench.model import load_set_b
+    tasks = {t.id: {f.path: f for f in S.flatten_gold(t)} for t in load_set_b()}
+    cells = [f for fs in tasks.values() for f in fs.values() if f.kind != "rubric"]
+    assert all(f.meta.get("accept") and f.meta.get("source") for f in cells)
+    for tid, gone in (("B04", "rows[Rappi].ceo_since"), ("B04", "rows[Razorpay].ceo_since"), ("B08", "rows[Mollie].ceo")):
+        assert gone not in tasks[tid]
+    dimon = tasks["B01"]["rows[JPMorgan Chase].ceo_since"]
+    assert S.rule_score(dimon, "2005-12-31")[0] is None          # in the accept note: the judge decides
+    ermotti = tasks["B03"]["rows[UBS Group].ceo_since"]
+    assert S.rule_score(ermotti, "2023-04")[0] == 1.0 and S.rule_score(ermotti, "2011")[0] is None

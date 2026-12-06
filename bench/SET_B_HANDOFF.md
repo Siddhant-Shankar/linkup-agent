@@ -27,6 +27,13 @@ For the next Claude Code session. Set B **freezes by Sunday 2026-12-06, 9 AM Cen
 
    Commit with the message `Freeze Set B: 30 tasks with dated gold answers`, and record each task's `content_sha256` (sha256 of its canonical JSON) in `bench/set_b.sha256`.
 
+## When to run Set B
+
+From the gold review of 2026-12-06 (`bench/set-b-gold-review.md`, item 28):
+
+- **Before 2026-12-17:** Micron and Nike report new quarters that day, which makes two B10 rows stale.
+- **Before 2026-12-31:** Starling's CEO (B08) steps down at the end of the year.
+
 ## Brief for every research subagent
 
 You are drafting benchmark tasks with **dated, sourced gold answers**. Set `as_of` to the date you checked each answer (2026-12-05 or 2026-12-06). We compare two web research agents on identical tasks. A task is a request `{query, input?, outputSchema}`. An agent's answer is JSON matching `outputSchema`, compared against your gold answer. Precision matters more than coverage. If a value can't be confirmed, mark it low confidence, or pick a different entity.

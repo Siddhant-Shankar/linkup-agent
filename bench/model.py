@@ -123,17 +123,25 @@ class GoldField:
 
 
 def flatten_gold(task: Task) -> list[GoldField]:
+    """Cells whose meta says "scored": false were dropped from the key (weak sources) and are skipped.
+
+    Set B writes a cell's meta in one of two ways: gold_meta["rows"][company][column], or
+    gold_meta["rows[0].column"].
+    """
     out: list[GoldField] = []
     key = task.table_key
     if key:
         meta_rows = (task.gold_meta.get("rows") or {})
-        for row in task.gold.get("rows") or []:
+        for i, row in enumerate(task.gold.get("rows") or []):
             rk = str(row[key])
             for col, val in row.items():
                 if col == key:
                     continue
-                out.append(GoldField(path=f"rows[{rk}].{col}", kind="cell", gold=val,
-                                     meta=(meta_rows.get(rk) or {}).get(col) or {}, row_key=rk, column=col))
+                meta = (meta_rows.get(rk) or {}).get(col) or task.gold_meta.get(f"rows[{i}].{col}") or {}
+                if meta.get("scored") is False:
+                    continue
+                out.append(GoldField(path=f"rows[{rk}].{col}", kind="cell", gold=val, meta=meta,
+                                     row_key=rk, column=col))
         return out
     for name, val in task.gold.items():
         meta = task.gold_meta.get(name) or {}
