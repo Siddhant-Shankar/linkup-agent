@@ -76,13 +76,13 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 - Cut line: skip the hosted API if the benchmark isn't done by Saturday afternoon.
 
 ### Storage (standing rule, decision 24, set by Sidhant 2026-12-05)
-- **Postgres + Alembic.** Every schema change is an Alembic migration; nothing changes the schema any other way.
-- **Typed columns and Postgres enums.** Money is `numeric(10,6)`, times are `timestamptz`. Fixed value sets are enums: `effort_level`, `agent_kind`, `run_status`, `step_kind`, `answer_type`, `citation_status`, `field_type`.
+- **Postgres + Alembic.** Every schema change is an Alembic migration; nothing changes the schema any other way. With no `DATABASE_URL`, the CLI writes the same tables as JSONL (5-minute quickstart).
+- **Typed columns and Postgres enums.** Money is `numeric(10,6)`, times are `timestamptz`. Fixed value sets are enums: `effort_level`, `agent_kind`, `run_origin`, `run_status`, `step_kind`, `answer_type`, `citation_status`, `field_type`.
 - **Separate normalised tables.** Lists and maps become child rows (`input_rows` + `input_row_values`, `output_schema_fields`, `field_answers`, `step_pages`).
-- **No JSON blobs, except `trace_steps.payload` (`jsonb`).** Anything that gets summed or filtered is a typed column.
+- **No JSON blobs, except `trace_steps.payload` (`jsonb`).** Anything that gets summed or filtered is a typed column. Exa's raw responses go in that payload, one `agent_call` step per Exa call.
 - **Alembic rules:** one migration per change; autogenerate is hand-reviewed; enums are created and dropped explicitly; every migration has a working downgrade; one constraint naming convention on the `MetaData`; upgrade, downgrade, upgrade tested on a clean database before merging.
 - Benchmark tables (`tasks`, `gold_values`, `scores`) follow the same rules when they are built.
-- Tables, enums and open points: `decisions/24-storage.md`. Diagrams: `docs/diagrams/`.
+- Tables and enums: `decisions/24-storage.md`. Diagrams: `docs/diagrams/`.
 
 ## 3. Where the PDF conflicts with or adds to these decisions
 

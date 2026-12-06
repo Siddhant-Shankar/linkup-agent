@@ -43,11 +43,14 @@ flowchart TD
     REC1 --> OUT["Response / SSE terminal event"]
 
     REC1 -->|"lagent export"| RES[("results/bench_id/*.jsonl<br/>committed")]
+
+    EXA["Exa Agent run<br/>same request"] --> EXA_STEP[("insert runs: agent exa<br/>insert trace_steps kind agent_call,<br/>raw body in payload")]
+    EXA_STEP --> EXA_ANS[("insert field_answers from Exa's output<br/>citation_status set by the same verifier")]
 ```
 
 ## Notes
 
-- **Every write goes to Postgres.** The agent core never writes itself: `run(params, on_event)` emits events and a recorder writes them. The CLI, the benchmark and the API server use the same recorder.
+- **Every write goes to Postgres,** or, when `DATABASE_URL` is unset, to JSONL files with the same tables and columns. The agent core never writes itself: `run(params, on_event)` emits events and a recorder writes them. The CLI, the benchmark and the API server use the same recorder, and each run records its `origin` (`cli`, `web`, `bench`).
 - **Run status.** A run starts `queued`, becomes `running`, and ends as `succeeded`, `failed`, `cancelled`, `budget_exceeded` or `timed_out`. A run stopped by a cap still returns whatever passed verification.
-- **Exa runs** go into the same `runs` and `field_answers` tables with `agent = exa`. Their citations are checked by the same verifier, so `citation_status` means the same thing for both agents.
+- **Exa runs** go into the same `runs` and `field_answers` tables with `agent = exa`. Each Exa API call is one `trace_steps` row with `kind = agent_call` and the raw response body in `payload`. Their citations are checked by the same verifier, so `citation_status` means the same thing for both agents.
 - **After the run** (not drawn): the scorer and the disagreement labelling pass read these tables. They write to the benchmark tables, which come later under the same rules.

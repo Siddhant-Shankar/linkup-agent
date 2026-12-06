@@ -7,7 +7,7 @@ Two diagrams live in their own files:
 1. [what we store, as an ER diagram](diagrams/er-diagram.md);
 2. [how one request moves through the harness](diagrams/request-flow.md).
 
-**What changed from the first version of this page:** search results are no longer their own table (they sit in the search step's payload), Exa's raw response is no longer stored in the database, and migrations are Alembic revisions instead of plain `.sql` files. Decision 24 has the full list.
+**What changed from the first version of this page:** search results are no longer their own table (they sit in the search step's payload), Exa's raw response is no longer a column on `runs` (it is the payload of an `agent_call` trace step), and migrations are Alembic revisions instead of plain `.sql` files. Decision 24 has the full list.
 
 ---
 
@@ -31,6 +31,7 @@ The columns are listed in [decision 24](../decisions/24-storage.md). The ER diag
 
 - It holds the query, effort, agent, model, agent version, status, total cost, token counts, wall time and the start and finish times.
 - Exa runs go in the same table with `agent = exa`, so every comparison is a plain `GROUP BY agent`.
+- `origin` (`cli`, `web`, `bench`) keeps demo and CLI runs out of benchmark numbers.
 - Cost, tokens and wall time are typed columns so cost per correct answer and latency are sums and percentiles.
 
 **`output_schema_fields`** has one row per field of the caller's `outputSchema`.
@@ -49,12 +50,14 @@ The columns are listed in [decision 24](../decisions/24-storage.md). The ER diag
 - `kind` is `search`, `fetch`, `llm_call` or `verify`.
 - What gets summed (duration, cost, tokens) is a typed column. What differs by kind (query and results, URL and status, messages and stop reason) goes in `payload`, the one `jsonb` exception, because it is read one step at a time.
 - (`run_id`, `seq`) is unique. Steps are written in order by one writer.
+- `model_id` is set on `llm_call` steps, so cost by model (main model against the Haiku page reader) is a `GROUP BY`.
+- **Exa calls are `agent_call` steps.** Each call to Exa's API is one row, with the raw response body in `payload`.
 - **Search results now sit in the search step's payload.** The retrieval question from decision 15, "did the gold source come back, and at what rank?", is therefore a `jsonb` query over search steps.
 
 **`pages` and `step_pages`** are the fetched-page store, kept for citation checks.
 
 - `pages` holds the URL, a content hash, the fetch time and the text. `step_pages` links a fetch or verify step to the page it read.
-- A page that changes between fetches is a known gap: `pages.url` is unique today, so a later fetch would overwrite the earlier text. Decision 24 lists a fix under its open points (point 4).
+- `pages` is unique on (`url`, `content_hash`), so a page that changes between fetches gets a second row. `step_pages` points at the exact version a run saw, and the verifier checks each quote against that text.
 
 **`field_answers`** has one row per answered field.
 
@@ -72,7 +75,7 @@ The columns are listed in [decision 24](../decisions/24-storage.md). The ER diag
 
 - **The agent core never touches storage.** `run(params, on_event)` only emits events. A recorder subscribed to `on_event` writes them.
 - **The CLI, the benchmark runner and the API server all wire up the same recorder,** so a trace looks the same wherever it came from.
-- **Quickstart without a database is open.** The earlier version let the CLI write JSONL when `DATABASE_URL` was unset. Decision 24 does not settle this; see its open point 1, which recommends keeping that fallback for the CLI only. Until Sidhant decides, no JSONL storage backend is part of the design.
+- **Quickstart without a database.** When `DATABASE_URL` is unset, the CLI writes the same tables as JSONL files, with the same columns and enum values. The 5-minute quickstart needs no Postgres.
 - **Exports:** the committed JSONL files are written from the database, one per table, with stable ordering so a re-export gives a clean `git diff`. `pages` is exported as excerpts only.
 
 ## 4. Migrations
@@ -99,6 +102,6 @@ The deployment plan had a `RunStore` that was SQLite or in-memory, and it had to
 - **Shared run state.** Run status and traces live outside the container. A poll or an SSE reconnect can land on any instance. A restart no longer loses run history; the start-up hook only marks unfinished runs as `failed`.
 - **Live events across instances.** Each step insert can also send a `NOTIFY`, and the SSE endpoint can `LISTEN`, so any instance can stream any run.
 - **A queue without Redis, later.** The Kubernetes write-up can use `runs` itself as the work queue: workers claim `status = 'queued'` rows with `FOR UPDATE SKIP LOCKED`. One fewer moving part than Redis plus a worker library.
-- **The daily spend kill switch is one query over `runs.total_cost_usd`,** summed over the last day. It needs to filter to API runs only, and `runs` has no `origin` column today. The kill switch needs the `origin` enum proposed in decision 24's open point 2.
+- **The daily spend kill switch is one query:** the sum of `runs.total_cost_usd` over `origin = 'web'` runs created in the last day.
 
 We keep `max-instances=1` for the demo anyway: it is the cheapest spend guard. The point is that the limit is now a cost choice, not a correctness requirement.
