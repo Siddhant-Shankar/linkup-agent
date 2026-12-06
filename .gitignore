@@ -56,3 +56,6 @@ desktop.ini
 
 # Planning docs (CLAUDE.md, DECISIONS.md, 0x-* folders, *.html) are
 # intentionally tracked to show planning over time.
+
+# --- Traces: run traces are committed; scratch runs are not ---
+traces/tmp/
