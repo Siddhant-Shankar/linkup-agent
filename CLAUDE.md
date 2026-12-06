@@ -25,7 +25,7 @@ Guidance for any coding agent (and human) working on this project. Read this fir
    Inputs: `query`, `effort` (low | medium | high), optional `outputSchema`, optional `input.data` rows.
    Every run returns a trace: tool calls, tokens, $ cost, wall time.
 2. **Benchmark** of Linkup Agent vs Exa Agent on the same tasks at matched effort, LLM-judged, with a written interpretation.
-3. **Deliverables**: GitHub repo (harness, eval runner, raw results + traces, README with 5-minute quickstart, results table + interpretation), plus the full unedited coding-agent session logs.
+3. **Deliverables**: GitHub repo (harness, eval runner, raw results + traces, README with 5-minute quickstart, results table + interpretation). Session logs are exported by Sidhant at the end; agents don't need to do anything about them.
 
 ## 2. Decisions so far (from project memory and the plan, 2026-12-02)
 
@@ -91,7 +91,7 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 2. ✅ **RESOLVED: schedule.** The old Thu/Fri freeze gates have passed; replaced by the weekend schedule in section 4.
 3. ✅ **RESOLVED (DECISIONS.md #12): Exa budget.** Plan assumes ~$9 Exa credit left (60 low, 30 medium, 6 high, 3 smoke). PDF: $20 free per account, ~500 tasks, multiple accounts are fine, and the hiring manager will help with credits. We can afford all tasks at all three efforts, and more tasks. Under-sampling medium/high may look like a weakness.
 4. ✅ **RESOLVED (DECISIONS.md #13): output shape.** PDF: "return valid JSON with a source URL for every field" for `outputSchema`. Our plan wraps each field as `{value, url, quote}`, which is **not** valid against the caller's own schema. Proposed fix: return `output` that validates against the caller's schema exactly, plus a parallel `citations` object (field path → url, quote). Mirror Exa Agent's response shape where possible.
-5. ✅ **RESOLVED (DECISIONS.md #14): unedited coding-agent sessions.** Deliverable #3. Not in the plan. Every build session (Claude Code transcripts, these project threads) must be exported into the repo, dead ends included. Don't tidy them.
+5. ✅ **RESOLVED (DECISIONS.md #14): session logs.** Deliverable #3. Session logs are exported by Sidhant at the end; agents don't need to do anything about them.
 6. ✅ **RESOLVED (DECISIONS.md #15): disagreement attribution.** PDF wants each disagreement labelled retrieval / reading / reasoning / harness from the traces. Plan has scoring but no attribution step. Traces must log enough (queries, returned URLs, fetched text, quotes used) to tell these apart; add a labelling pass (LLM-assisted, hand-checked).
 7. ✅ **RESOLVED (DECISIONS.md #16): three required conclusions.** Where Linkup's index beats/trails Exa's; the single most valuable harness change; what Linkup should build next. Plan has wins/losses but not these as explicit README sections.
 8. ✅ **RESOLVED (DECISIONS.md #17): their task mix is not our planned mix.** The 30 samples (now in the CSV) have **no** enrichment (`input.data`) tasks, no long lists and no deep research. They are short factual lookups with named output fields: company 8, fresh 6, people 5, finance 5, longtail 4, unanswerable 2. Implications:
@@ -121,7 +121,7 @@ Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Clau
 | Sun 11 AM-1 PM | README: results tables (A, B, weighted + unweighted), interpretation, the three required conclusions | |
 | Sun 1-3:30 PM | **Web UI**: one page to run a query at an effort level, live trace (searches, fetches, cost meter), answer with clickable citations, Exa side by side | UI demo works |
 | Sun 3:30-5:30 PM | **Deployment**: Docker + compose, hosted demo (Cloud Run per deployment plan), spend guards, k8s notes in README | Hosted URL works |
-| Sun 5:30-7 PM | Clean-clone 5-minute test; export unedited coding-agent sessions into the repo | |
+| Sun 5:30-7 PM | Clean-clone 5-minute test; Sidhant adds the session logs | |
 | Sun 7-9 PM | Buffer, final read, share repo | Send |
 
 Order rule: benchmark + agent structure come first. UI and deployment start only after the README results are in; if those slip, UI and deployment shrink, never the benchmark.
@@ -146,6 +146,7 @@ Set by Sidhant on 2026-12-05. It applies to every build session in this repo fro
   - mechanical edits across files
   - running and summarising a probe
 - **Every brief is self-contained.** It states the goal, the input files, the exact output format and path, what is off-limits, and how the result will be checked. Subagents write to the scratchpad or to the one file they were given, never to `decisions/`, `CLAUDE.md` or git.
+- **Briefs ask only for the code, the test output, and a list of changes from the spec.** Never ask a subagent to explain its reasoning, show its thinking, or report a transcript.
 - **Opus checks before anything lands.** It checks schema and format on everything a subagent returns and spot-checks facts. It re-asks or fixes by hand rather than committing unchecked subagent output.
 - Run independent subagents in parallel. Don't delegate a task that takes only a handful of tool calls.
 - **Don't confuse this with the agent's runtime models.** This rule is about how the repo gets built. The runtime models (Haiku, Sonnet and Opus per effort level, section 2) are a separate decision and stay unchanged.
