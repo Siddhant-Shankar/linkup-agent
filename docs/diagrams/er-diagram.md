@@ -11,6 +11,7 @@ erDiagram
     runs ||--o{ input_rows : "table rows"
     input_rows ||--o{ input_row_values : "cells"
     runs ||--o{ trace_steps : "trace"
+    models |o--o{ trace_steps : "llm_call model"
     trace_steps ||--o{ step_pages : "read"
     pages ||--o{ step_pages : "read by"
     runs ||--o{ field_answers : "answers"
@@ -26,6 +27,7 @@ erDiagram
         text query
         effort_level effort "enum"
         agent_kind agent "enum"
+        run_origin origin "enum: cli, web, bench"
         smallint model_id FK
         text agent_version "git tag, e.g. v1-frozen"
         run_status status "enum"
@@ -59,18 +61,19 @@ erDiagram
         bigint id PK
         uuid run_id FK "unique with seq"
         integer seq
-        step_kind kind "enum"
+        step_kind kind "enum, incl. agent_call for Exa"
+        smallint model_id FK "llm_call steps only"
         timestamptz started_at
         integer duration_ms
         numeric cost_usd "numeric(10,6)"
         integer input_tokens
         integer output_tokens
-        jsonb payload "the only JSON column"
+        jsonb payload "the only JSON column; raw Exa body"
     }
     pages {
         bigint id PK
-        text url UK
-        text content_hash "sha256 of the text"
+        text url UK "unique with content_hash"
+        text content_hash UK "sha256 of the text"
         timestamptz fetched_at
         text text
     }
@@ -98,15 +101,18 @@ erDiagram
 | `effort_level` | `low`, `medium`, `high` |
 | `agent_kind` | `linkup`, `exa` |
 | `run_status` | `queued`, `running`, `succeeded`, `failed`, `cancelled`, `budget_exceeded`, `timed_out` |
-| `step_kind` | `search`, `fetch`, `llm_call`, `verify` |
+| `run_origin` | `cli`, `web`, `bench` |
+| `step_kind` | `search`, `fetch`, `llm_call`, `verify`, `agent_call` |
 | `answer_type` | `sourced_fact`, `labeled_estimate`, `unsupported`, `not_found` |
 | `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `not_checked` |
 | `field_type` | `string`, `number`, `integer`, `boolean`, `date` |
 
 ## What the diagram can't show
 
-- **Unique constraints:** `models.name`; `pages.url`; (`output_schema_fields.run_id`, `field_path`); (`input_rows.run_id`, `row_index`); (`trace_steps.run_id`, `seq`).
+- **Unique constraints:** `models.name`; (`pages.url`, `content_hash`), so each version of a page is its own row; (`output_schema_fields.run_id`, `field_path`); (`input_rows.run_id`, `row_index`); (`trace_steps.run_id`, `seq`).
 - **How a field answer finds its type.** `field_answers.field_path` uses the schema's notation (`rows[].ceo`), and the row is `row_id`. So a field answer joins to its declared type on (`run_id`, `field_path`), and to its input row on `row_id`.
 - **Values are stored as text** in `input_row_values.value` and `field_answers.value`, and read using the `field_type` declared for that field.
-- **Pages are shared between runs.** A page row belongs to no single run; runs reach it through `step_pages` and `field_answers`.
+- **Pages are shared between runs.** A page row belongs to no single run; runs reach it through `step_pages` and `field_answers`. `step_pages` points at the exact version a run saw.
+- **Exa runs use the same tables** with `agent = exa`. Each Exa API call is one `trace_steps` row with `kind = agent_call` and the raw response body in `payload`.
+- **With no `DATABASE_URL`,** the CLI writes these same tables as JSONL files, with the same columns and enum values.
 - **Constraint names** follow the naming convention in decision 24.
