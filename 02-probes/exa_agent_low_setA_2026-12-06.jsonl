@@ -1,0 +1,30 @@
+{"id":1,"out":{"ceo":"Dario Amodei","hq_city":"San Francisco"},"verdict":"right"}
+{"id":2,"out":{"amount_usd":"$3.5 billion","date":"2026-09-08"},"verdict":"right"}
+{"id":3,"out":{"founders":"Aravind Srinivas, Denis Yarats, Johnny Ho, Andy Konwinski","year":"2022"},"verdict":"right"}
+{"id":4,"out":{"ceo":"Aidan Gomez","hq_city":"Toronto"},"verdict":"right"}
+{"id":5,"out":{"total_funding":"$361.4 million","latest_round":"$250M Series C (May 2026)"},"verdict":"right","note":"cites exa.ai's own library page"}
+{"id":6,"out":{"employees":"~1,200 (1,135-1,242)"},"verdict":"disputed","note":"Revelio says ~393 (Jun 2026); third-party estimates disagree 3x"}
+{"id":7,"out":{"ceo":"Olivier Pomel","hq_city":"New York City"},"verdict":"right"}
+{"id":8,"out":{"product":"web-search API for AI apps/agents","hq_city":"Paris"},"verdict":"right"}
+{"id":9,"out":{"version":"3.15.2","release_date":"2026-10-25"},"verdict":"right"}
+{"id":10,"out":{"quarter":"Q3 FY2027","revenue_usd":"$115.844B"},"verdict":"right"}
+{"id":11,"out":{"driver":"Kimi Antonelli","season":"2026"},"verdict":"right"}
+{"id":12,"out":{"range":"3.75%-4.00%","decided_on":"2026-10-29"},"verdict":"right","note":"date off by one (effective vs decided)"}
+{"id":13,"out":{"model":"Claude Fable 5.2 and Claude Mythos 5.2","release_date":"2026-11-09"},"verdict":"right"}
+{"id":14,"out":{"target":"Cresta","price":"~$2.7B","announced":"2026-11-02"},"verdict":"right"}
+{"id":15,"out":{"name":"Jeff Hoffmeister","previous_employer":"Morgan Stanley"},"verdict":"right"}
+{"id":16,"out":{"name":"No publicly named current CTO"},"verdict":"right","note":"honest ambiguity"}
+{"id":17,"out":{"name":"Shengjia Zhao (MSL); Yann LeCun (FAIR)"},"verdict":"partly wrong","note":"stale: LeCun left Meta (announced Nov 2025); cites old ai.meta.com profile"}
+{"id":18,"out":{"name":"Arthur Mensch","education":"Polytechnique; Telecom Paris; MVA Paris-Saclay; PhD Inria"},"verdict":"right"}
+{"id":19,"out":{"name":"Christine Lagarde","since":"1 November 2019"},"verdict":"right"}
+{"id":20,"out":{"fiscal_year":"2026","net_sales_usd":"$478,834,000,000"},"verdict":"right","note":"cites SEC R3.htm"}
+{"id":21,"out":{"fiscal_year":"2026","operating_margin_pct":"46.78%"},"verdict":"right"}
+{"id":22,"out":{"year":"2025","deliveries":"1,636,129"},"verdict":"right"}
+{"id":23,"out":{"quarter":"Q3 2026","capex_usd":"51,355,000,000"},"verdict":"right","note":"cites SEC exhibit, more precise than our gold"}
+{"id":24,"out":{"amount_usd":"0.53","declared":"October 15, 2026"},"verdict":"right"}
+{"id":25,"out":{"address":"15 RUE DES HALLES, 75001 PARIS","siren":"952 418 325"},"verdict":"right","note":"annuaire-entreprises.data.gouv.fr"}
+{"id":26,"out":{"address":"Maarweg 165, 50825 Koeln"},"verdict":"right"}
+{"id":27,"out":{"year":"2002","founder":"Christophe Vasseur"},"verdict":"right"}
+{"id":28,"out":{"population":"132,117","year":"2023"},"verdict":"right"}
+{"id":29,"out":{"codename":"Mercator"},"verdict":"wrong","note":"invented: Mercator is Linkup's crawler, sources say 2024 not 2023"}
+{"id":30,"out":{"headcount":"0"},"verdict":"disputed","note":"argues company not created until Jul 2024 (Pappers); not an honest not-found"}
