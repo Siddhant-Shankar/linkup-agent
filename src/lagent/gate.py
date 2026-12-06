@@ -98,6 +98,12 @@ def _fresh_met(sub: Submission, ctx: RunContext) -> bool:
     return True
 
 
+def _task_text(ctx: RunContext) -> str:
+    """The query, plus the table request for a table row run (its query is only 'entity: columns')."""
+    extra = getattr(ctx.params, "instructions", None)
+    return f"{ctx.params.query} {extra}" if extra else ctx.params.query
+
+
 def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
     """Push-backs not yet used, as (key, message). The caller records the keys in pushbacks_used."""
     st = ctx.state
@@ -122,7 +128,7 @@ def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
                     "Before answering 'not found', search a primary source: the official site, a "
                     "company register or a filing (use include_domains, or name the register in the query)."))
 
-    if "t4_dated" not in st.pushbacks_used and is_current(ctx.params.query) and any_found \
+    if "t4_dated" not in st.pushbacks_used and is_current(_task_text(ctx)) and any_found \
             and not st.dated_search_done and not _fresh_met(sub, ctx):
         since = (ctx.today - timedelta(days=365)).isoformat()
         out.append(("t4_dated",

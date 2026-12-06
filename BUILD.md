@@ -110,9 +110,10 @@ Then stop and show Sidhant the three answers and one trace.
 ### M5. Cheap tables (about 90 min)
 Target: a 20-row table at low effort for **$0.05 or less in total** (2 times Exa's price, down from 8 times). That is now a hard cap: one ledger per table, `config.table_cap(effort)` = 2x Exa's price ($0.05 / $0.20 / $1.00, decision 27 T5), still with a cited URL and quote per field. Report what it actually costs, either way.
 
-- [ ] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
-- [ ] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
-- [ ] Rows share one page store, so a page fetched for one row can serve another.
+- [x] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
+- [x] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
+- [x] Rows share one page store, so a page fetched for one row can serve another.
+- Result (decision 30): 19 of 20 rows right, 59 of 60 cells right, none wrong, $0.0441 of $0.05, every non-null cell verified (`results/m5_table_low_v3.json`).
 
 **Done when:** the 20-row table in `probe2_tasks.jsonl` costs $0.05 or less, gets 18 or more of 20 rows right, and every non-null cell passes `verify.py`. If it can't hit $0.05 without losing accuracy, stop and show Sidhant the cost-against-accuracy numbers; it's his call.
 

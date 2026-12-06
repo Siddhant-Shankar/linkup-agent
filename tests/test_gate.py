@@ -219,3 +219,11 @@ def test_store_keeps_newest_date_per_url():
     st.add_snippet("https://a.example/x", "s", "2025-01-01")
     assert st.published("https://a.example/x") == date(2026, 1, 1)
     assert st.published("https://never.example") is None
+
+
+def test_row_run_reads_current_from_the_table_instructions():
+    ctx = make_ctx("Hormel Foods, HRL: ceo, ceo since")
+    assert check_submission(sub(OK), ctx) == []
+    ctx = make_ctx("Hormel Foods, HRL: ceo, ceo since")
+    ctx.params.instructions = "For each company in the input, give its current chief executive officer"
+    assert keys(check_submission(sub(OK), ctx)) == ["t4_dated"]

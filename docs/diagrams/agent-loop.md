@@ -223,7 +223,8 @@ flowchart TD
 | `params` | the whole request: all rows, the schema | that row only: the entity and its missing fields |
 | `tier` | `tier_for(effort)` | the same object |
 | `ledger` | `Ledger(cap = table_cap(effort))`, the table's only budget | `table_ctx.ledger.child(row caps)`: its own search and fetch counts, every dollar charged to the table ledger |
-| `store`, `tracer`, `llm`, `linkup` | created once | the same objects, by reference |
+| `store`, `linkup` | created once | the same objects, by reference |
+| `tracer`, `llm` | created once | `tracer.child(i)`, and a new `LLM` on the row ledger sharing the Anthropic client (decision 30) |
 | `state` | unused: the batch stage has no conversation | a fresh `LoopState()`: its own messages, queries tried, nudge and push-back flags |
 | `row_index` | `None` | `i`; every trace event carries it, so each cell maps to `field_answers.row_id` |
 

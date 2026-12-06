@@ -50,7 +50,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] **M4 cost target met by decision 29** (Sidhant's call): T4 counts as met when a cited source is dated within 12 months. Job changes re-run at low: 11 of 11 right, median $0.0062 (was $0.0122), total $0.0798; 9 of 11 ended after one search (results/d29_job_changes_low.jsonl)
 - Verifier hardening from reading M4's citations: a sourced value's words must appear in its quote (all words for 1-2 word values, else at least 2 or a quarter). Re-checked against every committed result: no change.
 - [ ] Medium and high effort tiers
-- [ ] Batched table filling (target: 20 rows for $0.05 or less)
+- [x] Batched table filling (target: 20 rows for $0.05 or less): 19 of 20 rows right, none wrong, $0.0441 (decision 30, results/m5_table_low_v3.json). Builder subagents wrote the row ledgers, table results and table stages from Opus briefs; Opus wrote the table spec, the batch prompt, the waves fix and the scorer
 - [ ] Postgres storage per decision 24
 - [ ] Tag v1-frozen
 - Notes: build in Claude Code on the laptop (the cloud can't reach Linkup). Opus orchestrates, Sonnet subagents do bounded work.

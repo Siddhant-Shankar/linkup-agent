@@ -31,15 +31,19 @@ class LLM:
     async def turn(self, *, model: str, effort: str, messages: list, max_tokens: int,
                    system: str | list | None = None, tools: list | None = None,
                    purpose: str = "loop", main: bool = False, final: bool = False,
-                   estimate: Decimal | None = None, **extra):
+                   estimate: Decimal | None = None, thinking: dict | None = None, cache: bool = True,
+                   **extra):
+        """thinking overrides adaptive thinking (Haiku 5.5 accepts {"type": "disabled"} at effort high or
+        below); cache=False skips the cache write for a one-shot call that is never re-read."""
         est = estimate if estimate is not None else self.ledger.reserve
         if not self.ledger.admit_llm(est, final=final):
             raise BudgetRefused(f"{purpose}: ${self.ledger.spent} spent of ${self.ledger.cap}")
         if main:
             self.ledger.turns += 1
         kwargs = dict(model=model, max_tokens=max_tokens, messages=messages,
-                      thinking={"type": "adaptive"}, output_config={"effort": effort},
-                      cache_control={"type": "ephemeral"}, **extra)
+                      thinking=thinking or {"type": "adaptive"}, output_config={"effort": effort}, **extra)
+        if cache:
+            kwargs["cache_control"] = {"type": "ephemeral"}
         if system is not None:
             kwargs["system"] = system
         if tools:

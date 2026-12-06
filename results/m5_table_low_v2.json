@@ -1,0 +1,1351 @@
+{
+ "id": "r_20261206T103326Z_bc1339",
+ "object": "agent_run",
+ "status": "completed",
+ "stopReason": "budget_reached",
+ "createdAt": "2026-12-06T10:33:26.452Z",
+ "completedAt": "2026-12-06T10:33:46.920Z",
+ "request": {
+  "query": "For each company in the input, give its current CEO (both names as 'A and B' if it has co-CEOs), the city of its headquarters, and the year it was founded. Return one row per input company, in the same order.",
+  "effort": "low",
+  "outputSchema": {
+   "type": "object",
+   "required": [
+    "rows"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "rows": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "company",
+       "ceo",
+       "hq_city",
+       "founded_year"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "company": {
+        "type": "string"
+       },
+       "ceo": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "hq_city": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "founded_year": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "input": {
+   "data": [
+    {
+     "company": "Mistral AI"
+    },
+    {
+     "company": "Hugging Face"
+    },
+    {
+     "company": "DeepL"
+    },
+    {
+     "company": "Aleph Alpha"
+    },
+    {
+     "company": "Synthesia"
+    },
+    {
+     "company": "ElevenLabs"
+    },
+    {
+     "company": "Photoroom"
+    },
+    {
+     "company": "Pigment"
+    },
+    {
+     "company": "Qonto"
+    },
+    {
+     "company": "Alan (French health insurer)"
+    },
+    {
+     "company": "Doctolib"
+    },
+    {
+     "company": "Contentsquare"
+    },
+    {
+     "company": "Celonis"
+    },
+    {
+     "company": "Personio"
+    },
+    {
+     "company": "N26"
+    },
+    {
+     "company": "Klarna"
+    },
+    {
+     "company": "Revolut"
+    },
+    {
+     "company": "Wise (formerly TransferWise)"
+    },
+    {
+     "company": "Helsing"
+    },
+    {
+     "company": "Black Forest Labs"
+    }
+   ]
+  }
+ },
+ "error": null,
+ "output": {
+  "text": "Mistral AI: ceo=Arthur Mensch; hq_city=Paris; founded_year=2023\nHugging Face: ceo=Clément Delangue; hq_city=New York City; founded_year=2016\nDeepL: ceo=Jarek Kutylowski; hq_city=Cologne; founded_year=2017\nAleph Alpha: ceo=Ilhan Scheer; hq_city=Heidelberg; founded_year=2019\nSynthesia: ceo=Victor Riparbelli; hq_city=London; founded_year=2017\nElevenLabs: ceo=Mati Staniszewski; hq_city=New York City; founded_year=2022\nPhotoroom: ceo=Matthieu Rouif; hq_city=Paris; founded_year=2019\nPigment: ceo=Eléonore Crespo and Romain Niccoli; hq_city=Paris; founded_year=2019\nQonto: ceo=Alexandre Prot; hq_city=Paris; founded_year=2016\nAlan (French health insurer): ceo=Jean-Charles Samuelian-Werve; hq_city=Paris; founded_year=2016\nDoctolib: ceo=Stanislas Niox-Chateau; hq_city=not found (table budget used up before this row was researched); founded_year=2013\nContentsquare: ceo=Jonathan Cherki; hq_city=Paris; founded_year=2012\nCelonis: ceo=Alex Rinke and Bastian Nominacher; hq_city=Munich; founded_year=2011\nPersonio: ceo=Hanno Renner; hq_city=Munich; founded_year=2015\nN26: ceo=not found (table budget used up before this row was researched); hq_city=Berlin; founded_year=2013\nKlarna: ceo=Sebastian Siemiatkowski; hq_city=Stockholm; founded_year=2005\nRevolut: ceo=Nikolay Storonsky; hq_city=London; founded_year=2015\nWise (formerly TransferWise): ceo=Kristo Käärmann; hq_city=London; founded_year=2011\nHelsing: ceo=Torsten Reil and Gundbert Scherf; hq_city=Munich; founded_year=not found (table budget used up before this row was researched)\nBlack Forest Labs: ceo=Robin Rombach; hq_city=Freiburg; founded_year=2024",
+  "structured": {
+   "rows": [
+    {
+     "company": "Mistral AI",
+     "ceo": "Arthur Mensch",
+     "hq_city": "Paris",
+     "founded_year": 2023
+    },
+    {
+     "company": "Hugging Face",
+     "ceo": "Clément Delangue",
+     "hq_city": "New York City",
+     "founded_year": 2016
+    },
+    {
+     "company": "DeepL",
+     "ceo": "Jarek Kutylowski",
+     "hq_city": "Cologne",
+     "founded_year": 2017
+    },
+    {
+     "company": "Aleph Alpha",
+     "ceo": "Ilhan Scheer",
+     "hq_city": "Heidelberg",
+     "founded_year": 2019
+    },
+    {
+     "company": "Synthesia",
+     "ceo": "Victor Riparbelli",
+     "hq_city": "London",
+     "founded_year": 2017
+    },
+    {
+     "company": "ElevenLabs",
+     "ceo": "Mati Staniszewski",
+     "hq_city": "New York City",
+     "founded_year": 2022
+    },
+    {
+     "company": "Photoroom",
+     "ceo": "Matthieu Rouif",
+     "hq_city": "Paris",
+     "founded_year": 2019
+    },
+    {
+     "company": "Pigment",
+     "ceo": "Eléonore Crespo and Romain Niccoli",
+     "hq_city": "Paris",
+     "founded_year": 2019
+    },
+    {
+     "company": "Qonto",
+     "ceo": "Alexandre Prot",
+     "hq_city": "Paris",
+     "founded_year": 2016
+    },
+    {
+     "company": "Alan (French health insurer)",
+     "ceo": "Jean-Charles Samuelian-Werve",
+     "hq_city": "Paris",
+     "founded_year": 2016
+    },
+    {
+     "company": "Doctolib",
+     "ceo": "Stanislas Niox-Chateau",
+     "hq_city": null,
+     "founded_year": 2013
+    },
+    {
+     "company": "Contentsquare",
+     "ceo": "Jonathan Cherki",
+     "hq_city": "Paris",
+     "founded_year": 2012
+    },
+    {
+     "company": "Celonis",
+     "ceo": "Alex Rinke and Bastian Nominacher",
+     "hq_city": "Munich",
+     "founded_year": 2011
+    },
+    {
+     "company": "Personio",
+     "ceo": "Hanno Renner",
+     "hq_city": "Munich",
+     "founded_year": 2015
+    },
+    {
+     "company": "N26",
+     "ceo": null,
+     "hq_city": "Berlin",
+     "founded_year": 2013
+    },
+    {
+     "company": "Klarna",
+     "ceo": "Sebastian Siemiatkowski",
+     "hq_city": "Stockholm",
+     "founded_year": 2005
+    },
+    {
+     "company": "Revolut",
+     "ceo": "Nikolay Storonsky",
+     "hq_city": "London",
+     "founded_year": 2015
+    },
+    {
+     "company": "Wise (formerly TransferWise)",
+     "ceo": "Kristo Käärmann",
+     "hq_city": "London",
+     "founded_year": 2011
+    },
+    {
+     "company": "Helsing",
+     "ceo": "Torsten Reil and Gundbert Scherf",
+     "hq_city": "Munich",
+     "founded_year": null
+    },
+    {
+     "company": "Black Forest Labs",
+     "ceo": "Robin Rombach",
+     "hq_city": "Freiburg",
+     "founded_year": 2024
+    }
+   ]
+  },
+  "grounding": [
+   {
+    "field": "rows[0].ceo",
+    "citations": [
+     {
+      "url": "https://www.layer3labs.io/guides/mistral-ai-explained"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[0].hq_city",
+    "citations": [
+     {
+      "url": "https://www.layer3labs.io/guides/mistral-ai-explained"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[0].founded_year",
+    "citations": [
+     {
+      "url": "https://www.layer3labs.io/guides/mistral-ai-explained"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[1].ceo",
+    "citations": [
+     {
+      "url": "https://ifann.net/wiki/hugging-face"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[1].hq_city",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/hugging-face/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[1].founded_year",
+    "citations": [
+     {
+      "url": "https://wiki2.org/en/Hugging_Face"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[2].ceo",
+    "citations": [
+     {
+      "url": "https://www.deepl.com/en/about-us"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[2].hq_city",
+    "citations": [
+     {
+      "url": "https://siliconvalleyinvestclub.com/companies/deepl/team/jarek-kutylowski/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[2].founded_year",
+    "citations": [
+     {
+      "url": "https://www.deepl.com/en/about-us"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[3].ceo",
+    "citations": [
+     {
+      "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[3].hq_city",
+    "citations": [
+     {
+      "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[3].founded_year",
+    "citations": [
+     {
+      "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[4].ceo",
+    "citations": [
+     {
+      "url": "https://www.synthesia.io/post/series-e-200-million-4-billion-valuation-future-work"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[4].hq_city",
+    "citations": [
+     {
+      "url": "https://www.synthesia.io/post/why-synthesia-is-expanding-in-the-us"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[4].founded_year",
+    "citations": [
+     {
+      "url": "https://www.synthesia.io/post/series-e-200-million-4-billion-valuation-future-work"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[5].ceo",
+    "citations": [
+     {
+      "url": "https://stockanalysis.com/private/elevenlabs/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[5].hq_city",
+    "citations": [
+     {
+      "url": "https://stockanalysis.com/private/elevenlabs/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[5].founded_year",
+    "citations": [
+     {
+      "url": "https://stockanalysis.com/private/elevenlabs/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[6].ceo",
+    "citations": [
+     {
+      "url": "https://startupwiki.tech/startup/photoroom"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[6].hq_city",
+    "citations": [
+     {
+      "url": "https://www.photoroom.com/inside-photoroom/from-around-the-world-to-photoroom-how-we-attract-and-nurture-global-talent"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[6].founded_year",
+    "citations": [
+     {
+      "url": "https://startupwiki.tech/startup/photoroom"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[7].ceo",
+    "citations": [
+     {
+      "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[7].hq_city",
+    "citations": [
+     {
+      "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[7].founded_year",
+    "citations": [
+     {
+      "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[8].ceo",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/qonto/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[8].hq_city",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/qonto/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[8].founded_year",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/qonto/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[9].ceo",
+    "citations": [
+     {
+      "url": "https://europeanstartupinsider.com/startups/alan"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[9].hq_city",
+    "citations": [
+     {
+      "url": "https://en.everybodywiki.com/Alan_(company)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[9].founded_year",
+    "citations": [
+     {
+      "url": "https://en.everybodywiki.com/Alan_(company)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[10].ceo",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/doctolib/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[10].founded_year",
+    "citations": [
+     {
+      "url": "https://gtmunpacked.com/what-is/doctolib/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[11].ceo",
+    "citations": [
+     {
+      "url": "https://contentsquare.com/press/climate-pledge-net-zero-carbon-emissions-2040/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[11].hq_city",
+    "citations": [
+     {
+      "url": "https://list.agilebrandguide.com/companies/contentsquare-inc"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[11].founded_year",
+    "citations": [
+     {
+      "url": "https://contentsquare.com/press/climate-pledge-net-zero-carbon-emissions-2040/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[12].ceo",
+    "citations": [
+     {
+      "url": "https://www.scribd.com/document/751451280/About-Celonis-June-2024"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[12].hq_city",
+    "citations": [
+     {
+      "url": "https://ai.info/companies/celonis"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[12].founded_year",
+    "citations": [
+     {
+      "url": "https://ai.info/companies/celonis"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[13].ceo",
+    "citations": [
+     {
+      "url": "https://wikimili.com/en/Personio"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[13].hq_city",
+    "citations": [
+     {
+      "url": "https://wikimili.com/en/Personio"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[13].founded_year",
+    "citations": [
+     {
+      "url": "https://wikimili.com/en/Personio"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[14].hq_city",
+    "citations": [
+     {
+      "url": "https://corpdigest.com/company/n26/company-history"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[14].founded_year",
+    "citations": [
+     {
+      "url": "https://corpdigest.com/company/n26/company-history"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[15].ceo",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Klarna"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[15].hq_city",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Klarna"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[15].founded_year",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Klarna"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[16].ceo",
+    "citations": [
+     {
+      "url": "https://ifann.net/wiki/brand/revolut"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[16].hq_city",
+    "citations": [
+     {
+      "url": "https://www.startuprad.io/entities/revolut"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[16].founded_year",
+    "citations": [
+     {
+      "url": "https://www.whobrands.com/companies/revolut"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[17].ceo",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Wise_(company)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[17].hq_city",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Wise_(company)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[17].founded_year",
+    "citations": [
+     {
+      "url": "https://en.wikipedia.org/wiki/Wise_(company)"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[18].ceo",
+    "citations": [
+     {
+      "url": "https://adviseiq.ai/company/helsing"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[18].hq_city",
+    "citations": [
+     {
+      "url": "https://startupwiki.tech/startup/helsing"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[19].ceo",
+    "citations": [
+     {
+      "url": "https://nextomoro.com/black-forest-labs/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[19].hq_city",
+    "citations": [
+     {
+      "url": "https://nextomoro.com/black-forest-labs/"
+     }
+    ],
+    "confidence": "high"
+   },
+   {
+    "field": "rows[19].founded_year",
+    "citations": [
+     {
+      "url": "https://nextomoro.com/black-forest-labs/"
+     }
+    ],
+    "confidence": "high"
+   }
+  ]
+ },
+ "usage": {
+  "agentComputeUnits": 48314,
+  "searches": 6,
+  "emails": 0,
+  "phoneNumbers": 0
+ },
+ "costDollars": {
+  "total": 0.038229,
+  "agentCompute": 0.008229,
+  "search": 0.03,
+  "emails": 0.0,
+  "phoneNumbers": 0.0
+ },
+ "citations": {
+  "rows[0].ceo": {
+   "value": "Arthur Mensch",
+   "url": "https://www.layer3labs.io/guides/mistral-ai-explained",
+   "title": null,
+   "quote": "Chief Executive Officer (CEO) [Arthur Mensch](https://www.layer3labs.io/guides/who-is-arthur-mensch) previously worked as a researcher at [Google](https://www.google.com) DeepMind. Chief Science Officer (CSO) Guillaume Lample and Chief Technology Officer (CTO) Timothée Lacroix previously conducted machine learning research at Meta.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[0].hq_city": {
+   "value": "Paris",
+   "url": "https://www.layer3labs.io/guides/mistral-ai-explained",
+   "title": null,
+   "quote": "Mistral AI is headquartered in Paris, France.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[0].founded_year": {
+   "value": "2023",
+   "url": "https://www.layer3labs.io/guides/mistral-ai-explained",
+   "title": null,
+   "quote": "Mistral AI was founded in spring 2023 by Arthur Mensch, Guillaume Lample, and Timothée Lacroix.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[1].ceo": {
+   "value": "Clément Delangue",
+   "url": "https://ifann.net/wiki/hugging-face",
+   "title": null,
+   "quote": "- Founded 2016\n- Brooklyn, New York, USA\n- CEO: Clément Delangue",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[1].hq_city": {
+   "value": "New York City",
+   "url": "https://gtmunpacked.com/what-is/hugging-face/",
+   "title": null,
+   "quote": "Hugging Face is headquartered in New York City, New York.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[1].founded_year": {
+   "value": "2016",
+   "url": "https://wiki2.org/en/Hugging_Face",
+   "title": null,
+   "quote": "Hugging Face, Inc.\nFounded2016; 10years ago(2016)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[2].ceo": {
+   "value": "Jarek Kutylowski",
+   "url": "https://www.deepl.com/en/about-us",
+   "title": null,
+   "quote": "Led by CEO and founder Jarek Kutylowski, DeepL brings together a world-class group of AI experts, business leaders, researchers, engineers, and operational specialists.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[2].hq_city": {
+   "value": "Cologne",
+   "url": "https://siliconvalleyinvestclub.com/companies/deepl/team/jarek-kutylowski/",
+   "title": null,
+   "quote": "The official About page says DeepL was founded in Cologne in 2017 by CEO Jarek Kutylowski on the conviction that language should never be a barrier to how far businesses can go, and that the company is led by him.\nCompany pages place the headquarters in Cologne.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[2].founded_year": {
+   "value": "2017",
+   "url": "https://www.deepl.com/en/about-us",
+   "title": null,
+   "quote": "Founded in Cologne in 2017 by CEO Jarek Kutylowski on the conviction that language should never be a barrier to how far businesses can go, DeepL has grown from a single translation product into one of the world's leading Language AI companies.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[3].ceo": {
+   "value": "Ilhan Scheer",
+   "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/",
+   "title": null,
+   "quote": "Following Spörri’s departure, Ilhan Scheer will continue as CEO and serve as sole Managing Director of Aleph Alpha.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[3].hq_city": {
+   "value": "Heidelberg",
+   "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/",
+   "title": null,
+   "quote": "With its Headquarters in Heidelberg, Aleph Alpha employs some 200 talent across four locations in Germany.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[3].founded_year": {
+   "value": "2019",
+   "url": "https://aleph-alpha.com/en/news/reto-spoerri-leaves-ilhan-scheer-ceo/",
+   "title": null,
+   "quote": "Aleph Alpha was founded in 2019 with the mission to research and build sovereign, human-centric AI for a better world.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[4].ceo": {
+   "value": "Victor Riparbelli",
+   "url": "https://www.synthesia.io/post/series-e-200-million-4-billion-valuation-future-work",
+   "title": null,
+   "quote": "“Synthesia was founded on two core beliefs: first, that AI will bring the cost of content creation down to zero. And secondly, that AI video provides a better, more engaging way for organizations to communicate and learn,” said Victor Riparbelli, Synthesia’s co-founder and CEO.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[4].hq_city": {
+   "value": "London",
+   "url": "https://www.synthesia.io/post/why-synthesia-is-expanding-in-the-us",
+   "title": null,
+   "quote": "Founded in 2017, the company is headquartered in London, with offices across Europe and the US.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[4].founded_year": {
+   "value": "2017",
+   "url": "https://www.synthesia.io/post/series-e-200-million-4-billion-valuation-future-work",
+   "title": null,
+   "quote": "Founded in 2017, the company is headquartered in London, with offices across Europe and the US.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[5].ceo": {
+   "value": "Mati Staniszewski",
+   "url": "https://stockanalysis.com/private/elevenlabs/",
+   "title": null,
+   "quote": "ElevenLabs was founded in 2022 by Piotr Dąbkowski and Mati Staniszewski and is headquartered in New York City. - Founded 2022 - Country United States - CEO Mati Staniszewski",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[5].hq_city": {
+   "value": "New York City",
+   "url": "https://stockanalysis.com/private/elevenlabs/",
+   "title": null,
+   "quote": "ElevenLabs was founded in 2022 by Piotr Dąbkowski and Mati Staniszewski and is headquartered in New York City.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[5].founded_year": {
+   "value": "2022",
+   "url": "https://stockanalysis.com/private/elevenlabs/",
+   "title": null,
+   "quote": "ElevenLabs was founded in 2022 by Piotr Dąbkowski and Mati Staniszewski and is headquartered in New York City. - Founded 2022",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[6].ceo": {
+   "value": "Matthieu Rouif",
+   "url": "https://startupwiki.tech/startup/photoroom",
+   "title": null,
+   "quote": "Photoroom was founded in Paris in 2019 by Matthieu Rouif (CEO) and Eliot Andres (CTO).",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[6].hq_city": {
+   "value": "Paris",
+   "url": "https://www.photoroom.com/inside-photoroom/from-around-the-world-to-photoroom-how-we-attract-and-nurture-global-talent",
+   "title": null,
+   "quote": "Photoroom is headquartered in Paris. Employees can choose to live and work in Paris, or take advantage of our hybrid or remote work models from anywhere else in Europe.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[6].founded_year": {
+   "value": "2019",
+   "url": "https://startupwiki.tech/startup/photoroom",
+   "title": null,
+   "quote": "HQ: Paris, France (also New York) | Founded: 2019 | Employees: \\~400-500 (2026, est.) | Stage: Late Stage VC ($500M valuation, Feb 2024)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[7].ceo": {
+   "value": "Eléonore Crespo and Romain Niccoli",
+   "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)",
+   "title": null,
+   "quote": "direction actuelle: Romain Niccoli (Président exécutif)<br>Eleonore Crespo (Administrateur directeur général)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[7].hq_city": {
+   "value": "Paris",
+   "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)",
+   "title": null,
+   "quote": "L’entreprise a été fondée en 2019 par Eléonore Crespo et Romain Niccoli et son siège se situe à Paris, en France.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[7].founded_year": {
+   "value": "2019",
+   "url": "https://fr.wikipedia.org/wiki/Pigment_(entreprise)",
+   "title": null,
+   "quote": "date de création: 25-07-2019 - siège (ville): Paris",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[8].ceo": {
+   "value": "Alexandre Prot",
+   "url": "https://gtmunpacked.com/what-is/qonto/",
+   "title": null,
+   "quote": "Alexandre Prot(co-founder and CEO) (as of November 2026)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[8].hq_city": {
+   "value": "Paris",
+   "url": "https://gtmunpacked.com/what-is/qonto/",
+   "title": null,
+   "quote": "Headquarters Paris, France[\\[2\\]](#source-2)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[8].founded_year": {
+   "value": "2016",
+   "url": "https://gtmunpacked.com/what-is/qonto/",
+   "title": null,
+   "quote": "Founded 2016[\\[4\\]](#source-4)The service launched in France in July 2017.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[9].ceo": {
+   "value": "Jean-Charles Samuelian-Werve",
+   "url": "https://europeanstartupinsider.com/startups/alan",
+   "title": null,
+   "quote": "Alan is a French digital health insurer founded in 2016 by Jean-Charles Samuelian-Werve and Charles Gorintin. ### Founders - Charles Gorintin Co-founder & CTO - Jean-Charles Samuelian-Werve Co-founder & CEO",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[9].hq_city": {
+   "value": "Paris",
+   "url": "https://en.everybodywiki.com/Alan_(company)",
+   "title": null,
+   "quote": "Headquarters🏙️ | ,<br /><br />Paris<br /><br />,<br /><br />France |",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[9].founded_year": {
+   "value": "2016",
+   "url": "https://en.everybodywiki.com/Alan_(company)",
+   "title": null,
+   "quote": "Founded📆 | February 10, 2016, Paris, France |",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[10].ceo": {
+   "value": "Stanislas Niox-Chateau",
+   "url": "https://gtmunpacked.com/what-is/doctolib/",
+   "title": null,
+   "quote": "Stanislas Niox-Chateau(Founder and CEO) (as of November 2026)[\\[4\\]](#source-4) Doctolib is a French healthcare technology company that runs an online medical appointment booking service for patients and sells software to doctors, other healthcare professionals and care facilities.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[10].hq_city": {
+   "value": null,
+   "url": null,
+   "title": null,
+   "quote": null,
+   "field_type": "not_found",
+   "citation_status": "not_checked",
+   "reason": "table budget used up before this row was researched"
+  },
+  "rows[10].founded_year": {
+   "value": "2013",
+   "url": "https://gtmunpacked.com/what-is/doctolib/",
+   "title": null,
+   "quote": "It was founded in August 2013 and is based in Levallois-Perret, France.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[11].ceo": {
+   "value": "Jonathan Cherki",
+   "url": "https://contentsquare.com/press/climate-pledge-net-zero-carbon-emissions-2040/",
+   "title": null,
+   "quote": "\"As we have scaled and developed our product and market leadership, we have also embraced our responsibility to lower our environmental impact as much as possible. We are committed to leveraging our position to promote a more sustainable Web, and The Climate Pledge offers a unique opportunity to fuel collective action,\" said Jonathan Cherki, CEO and founder of Contentsquare.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[11].hq_city": {
+   "value": "Paris",
+   "url": "https://list.agilebrandguide.com/companies/contentsquare-inc",
+   "title": null,
+   "quote": "Founded: 2012  Headquarters: Paris, Île-de-France, France",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[11].founded_year": {
+   "value": "2012",
+   "url": "https://contentsquare.com/press/climate-pledge-net-zero-carbon-emissions-2040/",
+   "title": null,
+   "quote": "Contentsquare has been in business for 14 years since its founding in Paris in 2012.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[12].ceo": {
+   "value": "Alex Rinke and Bastian Nominacher",
+   "url": "https://www.scribd.com/document/751451280/About-Celonis-June-2024",
+   "title": null,
+   "quote": "Year founded: 2011 Founders: Alexander Rinke (co-CEO), Bastian Nominacher (co-CEO) and Martin Klenk (CTO) Headquarters: Munich, Germany & New York City, USA",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[12].hq_city": {
+   "value": "Munich",
+   "url": "https://ai.info/companies/celonis",
+   "title": null,
+   "quote": "Celonis was founded in 2011 by Alexander Rinke, Bastian Nominacher and Martin Klenk, who met while studying at the Technical University of Munich. Founded  2011  Headquarters  Munich, Germany",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[12].founded_year": {
+   "value": "2011",
+   "url": "https://ai.info/companies/celonis",
+   "title": null,
+   "quote": "Celonis was founded in 2011 by Alexander Rinke, Bastian Nominacher and Martin Klenk, who met while studying at the Technical University of Munich.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[13].ceo": {
+   "value": "Hanno Renner",
+   "url": "https://wikimili.com/en/Personio",
+   "title": null,
+   "quote": "| Key people | Hanno Renner (CEO) |",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[13].hq_city": {
+   "value": "Munich",
+   "url": "https://wikimili.com/en/Personio",
+   "title": null,
+   "quote": "Headquartered in Munich, Personio enables organisations to simplify, automate, and optimise HR processes, including payroll, recruiting, onboarding, absence management, and employee data administration.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[13].founded_year": {
+   "value": "2015",
+   "url": "https://wikimili.com/en/Personio",
+   "title": null,
+   "quote": "| Founded | 2015 |",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[14].ceo": {
+   "value": null,
+   "url": null,
+   "title": null,
+   "quote": null,
+   "field_type": "not_found",
+   "citation_status": "not_checked",
+   "reason": "table budget used up before this row was researched"
+  },
+  "rows[14].hq_city": {
+   "value": "Berlin",
+   "url": "https://corpdigest.com/company/n26/company-history",
+   "title": null,
+   "quote": "Founded 2013 Founding place Berlin, Germany Founders Valentin Stalf and Maximilian Tayenthal Headquarters today Berlin, Germany",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[14].founded_year": {
+   "value": "2013",
+   "url": "https://corpdigest.com/company/n26/company-history",
+   "title": null,
+   "quote": "N26 was founded in 2013 in Berlin, Germany by Valentin Stalf and Maximilian Tayenthal, making it 13 years old.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[15].ceo": {
+   "value": "Sebastian Siemiatkowski",
+   "url": "https://en.wikipedia.org/wiki/Klarna",
+   "title": null,
+   "quote": "The board of directors is chaired by Michael Moritz. Sebastian Siemiatkowski, a co-founder of Klarna, is the chief executive officer.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[15].hq_city": {
+   "value": "Stockholm",
+   "url": "https://en.wikipedia.org/wiki/Klarna",
+   "title": null,
+   "quote": "Founded in 2005 in Stockholm, Sweden, Klarna provides digital payments, short-term consumer credit, cards, banking services and merchant tools for online and in-store commerce.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[15].founded_year": {
+   "value": "2005",
+   "url": "https://en.wikipedia.org/wiki/Klarna",
+   "title": null,
+   "quote": "Founded in 2005 in Stockholm, Sweden, Klarna provides digital payments, short-term consumer credit, cards, banking services and merchant tools for online and in-store commerce.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[16].ceo": {
+   "value": "Nikolay Storonsky",
+   "url": "https://ifann.net/wiki/brand/revolut",
+   "title": null,
+   "quote": "CEO: Nikolay Storonsky\nFounded  \nJuly 1, 2015  \nFounder  \nNikolay Storonsky, Vlad Yatsenko",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[16].hq_city": {
+   "value": "London",
+   "url": "https://www.startuprad.io/entities/revolut",
+   "title": null,
+   "quote": "Revolut is a London-headquartered financial technology group and licensed bank, founded in 2015 by Nikolay Storonsky and Vlad Yatsenko and run as a consumer and business superapp.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[16].founded_year": {
+   "value": "2015",
+   "url": "https://www.whobrands.com/companies/revolut",
+   "title": null,
+   "quote": "Revolut was founded in July 2015 in London by Nikolay Storonsky (former trader at Credit Suisse and Lehman Brothers) and Vlad Yatsenko (former software engineer at Deutsche Bank and Credit Suisse).",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[17].ceo": {
+   "value": "Kristo Käärmann",
+   "url": "https://en.wikipedia.org/wiki/Wise_(company)",
+   "title": null,
+   "quote": "- ceo: Kristo Käärmann",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[17].hq_city": {
+   "value": "London",
+   "url": "https://en.wikipedia.org/wiki/Wise_(company)",
+   "title": null,
+   "quote": "Wise, formerly known as TransferWise, is a British financial technology company focused on global money transfers and Business Finance. Headquartered in London, it was founded by Kristo Käärmann and Taavet Hinrikus in January 2011.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[17].founded_year": {
+   "value": "2011",
+   "url": "https://en.wikipedia.org/wiki/Wise_(company)",
+   "title": null,
+   "quote": "Wise, formerly known as TransferWise, is a British financial technology company focused on global money transfers and Business Finance. Headquartered in London, it was founded by Kristo Käärmann and Taavet Hinrikus in January 2011.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[18].ceo": {
+   "value": "Torsten Reil and Gundbert Scherf",
+   "url": "https://adviseiq.ai/company/helsing",
+   "title": null,
+   "quote": "Its leadership includes Torsten Reil (Co-Founder, Co-Chief Executive Officer, Managing Director & Board Member) and Gundbert Scherf (Co-founder and Co-CEO).",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[18].hq_city": {
+   "value": "Munich",
+   "url": "https://startupwiki.tech/startup/helsing",
+   "title": null,
+   "quote": "HQ: Munich, Germany (offices in London, Berlin, Paris) | Founded: 2021 | Employees: 900 (2025)",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[18].founded_year": {
+   "value": null,
+   "url": null,
+   "title": null,
+   "quote": null,
+   "field_type": "not_found",
+   "citation_status": "not_checked",
+   "reason": "table budget used up before this row was researched"
+  },
+  "rows[19].ceo": {
+   "value": "Robin Rombach",
+   "url": "https://nextomoro.com/black-forest-labs/",
+   "title": null,
+   "quote": "CEO: Robin Rombach, Co-Founder and Chief Executive Officer.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[19].hq_city": {
+   "value": "Freiburg",
+   "url": "https://nextomoro.com/black-forest-labs/",
+   "title": null,
+   "quote": "The company is headquartered in Freiburg, Germany with US operations and develops the FLUX family of text-to-image and image-editing foundation models, including the open-weights FLUX.1 Schnell and FLUX.1 Dev releases and the closed-weights FLUX.1 Pro and FLUX.2 commercial flagships.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  },
+  "rows[19].founded_year": {
+   "value": "2024",
+   "url": "https://nextomoro.com/black-forest-labs/",
+   "title": null,
+   "quote": "Black Forest Labs is a German-American artificial intelligence research lab founded in August 2024 by Robin Rombach, Andreas Blattmann, Patrick Esser, and Dominik Lorenz, all former senior researchers at Stability AI and the principal contributors to the original Stable Diffusion latent-diffusion image-generation research.",
+   "field_type": "sourced",
+   "citation_status": "verified",
+   "reason": null
+  }
+ },
+ "traceId": "r_20261206T103326Z_bc1339",
+ "timing": {
+  "ms": 20467
+ },
+ "budget": {
+  "capDollars": 0.05,
+  "fetches": 0,
+  "deepSearches": 0,
+  "turns": 0,
+  "inputTokens": 31465,
+  "outputTokens": 7937,
+  "cacheReadTokens": 0,
+  "cacheWriteTokens": 8912
+ },
+ "validation": {
+  "valid": true,
+  "errors": []
+ },
+ "table": {
+  "rows": 20,
+  "cells": 60,
+  "filled": 57,
+  "verified": 57,
+  "exaPriceDollars": 0.025,
+  "capDollars": 0.05,
+  "batchFilled": 55,
+  "gapRows": 2,
+  "gapFilled": 2,
+  "skippedRows": 3,
+  "batchUsd": 0.0266607,
+  "gapUsd": 0.0115683
+ }
+}

@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import anthropic
 
-from . import gate, prompts, tools
+from . import config, gate, prompts, table, tools
 from .config import tier_for
 from .context import RunContext
 from .ledger import Ledger
@@ -21,7 +21,7 @@ from .llm import LLM, BudgetRefused
 from .pages import PageStore
 from .shape import build_result
 from .trace import Tracer, new_run_id
-from .types import FieldAnswer, RunParams, Submission
+from .types import FieldAnswer, RunParams, Submission, table_spec
 from .verify import nullify_failed, verify_submission
 
 
@@ -137,7 +137,12 @@ async def run(params: RunParams | dict, on_event=None, *, anthropic_client=None,
         params = RunParams.from_request(params)
     tier = tier_for(params.effort)
     tracer = Tracer(new_run_id(), on_event, keep=True)
-    ledger = Ledger(tier, cap=min(Decimal(cap), tier.cap_usd) if cap is not None else None, tracer=tracer)
+    is_table = table_spec(params) is not None
+    if is_table:   # one ledger for the whole table: cap 2x Exa's price, clock 4x the tier's
+        ledger = Ledger(config.table_tier(params.effort), tracer=tracer,
+                        cap=min(Decimal(cap), config.table_cap(params.effort)) if cap is not None else None)
+    else:
+        ledger = Ledger(tier, cap=min(Decimal(cap), tier.cap_usd) if cap is not None else None, tracer=tracer)
     own_linkup = linkup is None
     linkup = linkup or LinkupClient()
     ctx = RunContext(params=params, tier=tier, ledger=ledger, store=PageStore(), tracer=tracer,
@@ -150,9 +155,7 @@ async def run(params: RunParams | dict, on_event=None, *, anthropic_client=None,
     t0 = time.perf_counter()
     status, error = "completed", None
     try:
-        # Tables (input.data, milestone 5) are not built yet: the rows reach the loop as context
-        # in the first message.
-        sub = await answer_question(ctx)
+        sub = await (table.fill_table(ctx) if is_table else answer_question(ctx))
     except Exception as e:  # a run never crashes the caller; the failure is traced
         status = "failed"
         kind = "INVALID_REQUEST" if isinstance(e, anthropic.BadRequestError) else "SERVER_ERROR"
