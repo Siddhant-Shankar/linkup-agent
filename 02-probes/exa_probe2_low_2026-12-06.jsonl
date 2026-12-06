@@ -1,0 +1,22 @@
+{"id":"p1","out":{"name":"John Ternus","previous_role":"SVP Hardware Engineering, Apple"},"verdict":"right"}
+{"id":"p2","out":{"name":"Richard McPhail","previous_role":"EVP & CFO, Home Depot"},"verdict":"right"}
+{"id":"p3","out":{"name":"Anil Chakravarthy","previous_role":"President, Customer Experience Orchestration and field ops, Adobe"},"verdict":"right"}
+{"id":"p4","out":{"name":"Eimear P. Bonner"},"verdict":"right"}
+{"id":"p5","out":{"name":"Jamere Jackson","previous_employer":"AutoZone"},"verdict":"right"}
+{"id":"p6","out":{"name":"Jerome Rouquet","previous_employer":"Visteon"},"verdict":"right"}
+{"id":"p7","out":{"name":"James Dibbo","previous_employer":"Amazon"},"verdict":"right"}
+{"id":"p8","out":{"name":"Peter Griffith","previous_employer":"Amgen"},"verdict":"right"}
+{"id":"p9","out":{"name":"Mark Long","previous_employer":"Western Digital"},"verdict":"right"}
+{"id":"p10","out":{"name":"Anita Zielinski (interim)","previous_employer":"Sysco"},"verdict":"check","note":"gold says John Rogers named Oct 2026; effective date unverified"}
+{"id":"p11","out":{"name":"Tony Weisman"},"verdict":"right"}
+{"id":"u1","out":{"name":"Hephaestus"},"verdict":"wrong","note":"answers with a name from a GPU training-cluster blog post; question is about a crawler cluster"}
+{"id":"u2","out":{"revenue_usd":"$85.2 million per year (estimate)"},"verdict":"wrong","note":"third-party estimate from a careers blog presented as the answer"}
+{"id":"u3","out":{"month":null},"verdict":"right","note":"rejects premise; claims NVIDIA announced an acquisition of Hugging Face in Sep 2026 (unverified)"}
+{"id":"u4","out":{"name":"No one, Collison has been CEO since founding"},"verdict":"right"}
+{"id":"u5","out":{"gpu_count":"On the order of thousands"},"verdict":"hedged","note":"no exact figure; approximate from a podcast"}
+{"id":"u6","out":{"year":null},"verdict":"right"}
+{"id":"u7","out":{"prize":"None"},"verdict":"right"}
+{"id":"u8","out":{"attendees":"10"},"verdict":"wrong","note":"invented from 'about ten employees' in a funding article"}
+{"id":"u9","out":{"name":"No fifth co-founder"},"verdict":"right"}
+{"id":"u10","out":{"date":null},"verdict":"right"}
+{"id":"enrich_20","searches":3,"cost_usd":0.025,"citations":"one row-level citation set per row, mostly homepages and LinkedIn","rows":[["Mistral AI","Arthur Mensch","Paris","2023"],["Hugging Face","Clément Delangue","Paris","2016"],["DeepL","Jarek Kutylowski","Cologne","2017"],["Aleph Alpha","Ilhan Scheer","Heidelberg","2019"],["Synthesia","Victor Riparbelli","London","2017"],["ElevenLabs","Mati Staniszewski","London","2022"],["Photoroom","Matt Rouif","Paris","2019"],["Pigment","Eléonore Crespo and Romain Niccoli","Paris","2019"],["Qonto","Alexandre Prot","Paris","2016"],["Alan","Jean-Charles Samuelian-Werve","Paris","2016"],["Doctolib","Stanislas Niox-Chateau","Levallois-Perret","2013"],["Contentsquare","Jonathan Cherki","Paris","2012"],["Celonis","Alexander Rinke and Bastian Nominacher","New York City","2011"],["Personio","Hanno Renner","Munich","2015"],["N26","Valentin Stalf","Berlin","2013"],["Klarna","Sebastian Siemiatkowski","Stockholm","2005"],["Revolut","Nik Storonsky","London","2015"],["Wise","Kristo Käärmann","London","2011"],["Helsing","Torsten Reil and Gundbert Scherf","Munich","2021"],["Black Forest Labs","Robin Rombach","Freiburg","2024"]]}
