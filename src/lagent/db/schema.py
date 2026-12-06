@@ -85,3 +85,34 @@ runs = Table(
     CheckConstraint("wall_ms IS NULL OR wall_ms >= 0", name="wall_ms_not_negative"),
 )
 Index(None, runs.c.origin, runs.c.created_at)
+
+# ---------------------------------------------------------------- 0002: the request's shape
+
+output_schema_fields = Table(
+    "output_schema_fields", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Uuid, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("field_path", Text, nullable=False),
+    Column("field_type", field_type, nullable=False),
+    Column("required", Boolean, nullable=False),
+    Column("description", Text),
+    UniqueConstraint("run_id", "field_path"),
+)
+
+input_rows = Table(
+    "input_rows", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Uuid, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("row_index", Integer, nullable=False),
+    UniqueConstraint("run_id", "row_index"),
+    CheckConstraint("row_index >= 0", name="row_index_not_negative"),
+)
+
+input_row_values = Table(
+    "input_row_values", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("row_id", BigInteger, ForeignKey("input_rows.id", ondelete="CASCADE"), nullable=False),
+    Column("key", Text, nullable=False),
+    Column("value", Text),
+    UniqueConstraint("row_id", "key"),
+)
