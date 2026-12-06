@@ -1,67 +1,93 @@
-# Decision 24: Postgres everywhere, JSONL fallback, committed JSONL as the source of truth
+# Decision 24: Storage is Postgres with Alembic, typed columns and normalised tables
 
-Decided 2026-12-05 (Sidhant accepted the design and settled its open questions, below). The full design and both diagrams are in [docs/architecture.md](../docs/architecture.md).
+Decided 2026-12-05 by Sidhant. **This is a standing rule:** it applies to every table we add later, the benchmark tables included. It replaces the earlier version of this decision (Postgres with a JSONL fallback, 12 tables with `jsonb` columns, plain SQL migrations); git history keeps that version.
 
-## The call
+Diagrams:
 
-**Postgres is the one working store.** The same schema is used in three places:
+- what we store: [docs/diagrams/er-diagram.md](../docs/diagrams/er-diagram.md)
+- how one request moves through the harness: [docs/diagrams/request-flow.md](../docs/diagrams/request-flow.md)
+- the design in prose: [docs/architecture.md](../docs/architecture.md)
 
-- hosted behind the web demo;
-- started locally by `docker compose up`;
-- used by benchmark sweeps.
+## The rule
 
-**With no `DATABASE_URL`, the CLI writes JSONL files instead.** These have the same tables and the same record shapes, so the 5-minute quickstart needs no database.
+1. **Postgres is the store. Alembic owns the schema.** No table, column, type or constraint changes except through a migration.
+2. **Typed columns.** Money is `numeric(10,6)`, times are `timestamptz`, counts are `integer`, ids are `uuid` or `bigint`.
+3. **Fixed value sets are Postgres enums,** not `text` with a check constraint.
+4. **Separate normalised tables.** A list or a map becomes child rows, never an array or an object in a column.
+5. **No JSON blobs, with one exception:** `trace_steps.payload` (`jsonb`), the details of a trace step that differ by kind.
 
-**Every benchmark sweep ends up as JSONL in `results/<bench_id>/`, committed.** The README tables are generated from those files, never from a live database (CLAUDE.md section 5, decision 22).
+## Enums
 
-**The agent core never touches storage.** `run(params, on_event)` emits events, and a `Recorder` writes them through a `Store` interface with two backends: `PgStore` (psycopg 3, plain SQL, numbered migrations, no ORM) and `JsonlStore`.
+| Enum | Values |
+|---|---|
+| `effort_level` | `low`, `medium`, `high` |
+| `agent_kind` | `linkup`, `exa` |
+| `run_status` | `queued`, `running`, `succeeded`, `failed`, `cancelled`, `budget_exceeded`, `timed_out` |
+| `step_kind` | `search`, `fetch`, `llm_call`, `verify` |
+| `answer_type` | `sourced_fact`, `labeled_estimate`, `unsupported`, `not_found` |
+| `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `not_checked` |
+| `field_type` | `string`, `number`, `integer`, `boolean`, `date` |
 
-**There are 12 tables:**
+## Tables
 
-- tasks and their gold answers: `tasks`
-- one record per agent run: `runs`
-- the trace: `steps`, `search_hits`
-- fetched pages: `pages`, `page_fetches`
-- enrichment rows: `run_rows`
-- per-field citations: `citations`
-- benchmark sweeps: `bench_runs`
-- per-field scores with decision 23's calibration labels: `field_scores`
-- blind A/B verdicts: `pair_judgments`
-- labelled disagreements: `disagreements`
+| Table | Columns | Keys and constraints |
+|---|---|---|
+| `models` | lookup of model names | `name` unique |
+| `runs` | `id`, `query`, `effort`, `agent`, `model_id`, `agent_version`, `status`, `total_cost_usd numeric(10,6)`, `input_tokens`, `output_tokens`, `wall_ms`, `created_at`, `finished_at` | `id uuid` primary key; `model_id` → `models` |
+| `output_schema_fields` | `run_id`, `field_path`, `field_type`, `required`, `description` | unique (`run_id`, `field_path`) |
+| `input_rows` | `run_id`, `row_index` | unique (`run_id`, `row_index`) |
+| `input_row_values` | `row_id`, `key`, `value` | `row_id` → `input_rows` |
+| `trace_steps` | `run_id`, `seq`, `kind`, `started_at`, `duration_ms`, `cost_usd`, `input_tokens`, `output_tokens`, `payload jsonb` | unique (`run_id`, `seq`) |
+| `pages` | `url`, `content_hash`, `fetched_at`, `text` | `url` unique |
+| `step_pages` | `step_id`, `page_id` | links a fetch or verify step to the page it read |
+| `field_answers` | `run_id`, `row_id` (nullable), `field_path`, `value`, `answer_type`, `citation_status`, `page_id` (nullable), `quote` | `row_id` → `input_rows`, `page_id` → `pages` |
 
-Metrics are views, not stored rollups.
+**Benchmark tables come later, under the same rules:** `tasks`, `gold_values`, `scores`. Decisions 25 and 26 name things like `field_scores`, `pair_judgments.label_map` and `bench_runs.judge_model`. Those get redesigned under this rule when we build them; a label map, for example, becomes columns or rows, not `jsonb`.
+
+## Alembic rules
+
+1. **One migration per change.** Each schema change is its own revision, with a message that says what it does. A merged migration is never edited; mistakes are fixed with a new one.
+2. **Autogenerate, then review by hand.** Autogenerate is a first draft. A person reads every operation before it is committed, because autogenerate gets enum changes, renames (it sees a drop plus an add) and server defaults wrong.
+3. **Enums are created and dropped explicitly.** Columns use the enum with `create_type=False`. `upgrade()` creates the type before the first table that uses it. `downgrade()` drops it after the last table that uses it is gone. Adding a value is its own migration (`ALTER TYPE ... ADD VALUE`), and its downgrade rebuilds the type without that value.
+4. **Every migration has a working downgrade.** No `pass`, no `NotImplementedError`.
+5. **One naming convention for constraints,** set once on the SQLAlchemy `MetaData`, so every constraint has a predictable name that a later migration can drop:
+
+   | Kind | Pattern |
+   |---|---|
+   | index | `ix_%(column_0_label)s` |
+   | unique | `uq_%(table_name)s_%(column_0_N_name)s` |
+   | check | `ck_%(table_name)s_%(constraint_name)s` |
+   | foreign key | `fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s` |
+   | primary key | `pk_%(table_name)s` |
+
+6. **Tested before merging:** `alembic upgrade head`, then `alembic downgrade base`, then `alembic upgrade head` again, on a clean database.
+
+**No migrations are written yet.** The first one is written when the build starts.
 
 ## Why
 
-- **Postgres, not SQLite.** Cloud Run's disk is ephemeral and per instance, which is why the deployment plan had to pin one instance and accept losing run history on restart. Postgres keeps run state outside the container. `LISTEN/NOTIFY` lets any instance stream any run's events, and the `runs` table can act as a `SKIP LOCKED` work queue for the Kubernetes write-up, with no Redis. It is one SQL dialect from laptop to hosted demo.
-- **JSONL fallback, not "Postgres required".** The PDF's clone-to-first-result in 5 minutes rules out a required database. Making JSONL records identical to table records keeps export and import a plain copy.
-- **Committed JSONL as the source of truth.** Reviewers can rebuild every number from the repo without our database. `git diff` shows exactly what changed between sweeps.
-- **Exa runs live in the same tables as ours.** Every comparison becomes a `GROUP BY agent`. Exa's raw response is kept whole in `runs.raw_response`, so nothing is lost to our normalisation.
-- **Fairness is enforced by the data, not by memory:**
-  - `runs.task_sha256` exposes any task edited after the freeze.
-  - `runs.request` proves both agents got identical input.
-  - The verifier fetches cited pages for both agents with the same neutral fetcher and records which fetcher it used.
-  - The agent's page cache is scoped to one run, so nothing leaks between tasks.
-- **`search_hits` and `field_scores` are first-class tables.** "Did the gold source come back, and at what rank?" decides the retrieval label (decision 15) and the index comparison (decision 16). Keeping several judges per field (rule, LLM, human) makes agreement between judges a query.
+- **The database checks the data for us.** A typed column rejects a negative token count or a cost stored as text. An enum rejects a misspelt status or effort level. That matters most in a benchmark, where one silently wrong row moves a published number.
+- **Every metric is a join or a `GROUP BY`.** Cost per correct answer, field accuracy, citation precision and latency come from typed columns and child rows. None of them needs a JSON scan.
+- **One `jsonb` exception, kept on purpose.** A search step, a fetch step and an LLM call carry different details (query and results, URL and status, messages and stop reason). Those details are read one step at a time when tracing a run, not summed. Everything that is summed (cost, tokens, duration) is a typed column on the same row.
+- **Alembic gives a reviewable, reversible schema history,** which suits a repo whose git history is part of the deliverable.
 
-## Why not pgvector
+## What still holds, and what changed
 
-Nothing in this system needs similarity search. Adding it would hurt the benchmark:
+- **Still holds:**
+  - Benchmark results and traces are exported to committed JSONL files, one per table, with the same column names (CLAUDE.md section 5, decision 22). The README tables are generated from those files, never from a live database.
+  - Hosted Postgres is Neon's free tier, with `DATABASE_URL` in Secret Manager for Cloud Run and in `.env` locally.
+  - The repo gets page excerpts (about 1,000 characters around each cited quote and each gold value), not full page text.
+- **Changed from the earlier version:**
+  - Search results are no longer their own table (`search_hits`). They live in the search step's `payload`.
+  - Exa's raw response is no longer a column (`runs.raw_response`).
+  - Migrations are Alembic revisions, not plain numbered `.sql` files. Autogenerate needs SQLAlchemy table metadata, so the schema is declared as SQLAlchemy 2 tables. Queries can still be plain SQL.
 
-1. **Linkup is the only retriever.** The PDF and decision 1 say the agent's only web tools are Linkup `/search` and `/fetch`. A vector index over pages fetched earlier would be a second retrieval source, and it would leak evidence between runs and tasks. Its results would no longer measure Linkup.
-2. **Citation checks must be exact.** The verifier asks whether this quote is on this page and whether these digits are in this quote. Embedding similarity would pass a paraphrase, which is exactly the "unsupported confident claim" that decision 23 exists to catch.
-3. **The remaining "fuzzy" needs are tiny.** Spotting a near-duplicate query among at most 16 per run is a normalised-string or token-overlap check in Python. Finding pages is a hash or URL lookup. Analysis queries filter by task, field and rank.
-4. **It costs money and adds parts.** Embeddings mean another model call per page. That spend would either sit outside the per-run budget, breaking the "every call is budgeted and traced" rule, or eat into it. It also needs an extension the hosted database has to support.
+## Open points for Sidhant
 
-We'd revisit pgvector for semantic search over traces during analysis, or for a cross-run cache in a product setting. Neither belongs in the benchmark.
+These follow from the rule but aren't settled by it.
 
-## Settled by Sidhant on 2026-12-05
-
-1. **Hosted Postgres: Neon free tier.** `DATABASE_URL` lives in Secret Manager for Cloud Run and in `.env` locally. Cloud SQL is not used.
-2. **Fetched pages:**
-   - **The repo gets excerpts only.** `results/<bench_id>/pages/` holds a window of about 1,000 characters around each cited quote and each gold value found on the page. Each excerpt keeps the page's `sha256`, URL and fetch time, so it can be matched to the full text.
-   - **The full text stays out of git:** it lives in Postgres, or in the local page store (`.lagent/pages/`, gitignored).
-   - Reviewers can re-check every citation from the excerpts. Re-checking a disagreement label that needs the whole page needs the database.
-3. **Decision 23 (calibration) is accepted.** `field_scores.answer_type` and `score` are used as designed.
-4. **The demo shows benchmark results.** `lagent import` loads the committed sweeps into the hosted database, and the UI shows them next to live runs.
-5. **Exa's `grounding[].field` format** (still undocumented) is stored raw plus a normalised `field_path`. We confirm the format on the first real Exa table run.
+1. **Quickstart without a database.** The earlier version let the CLI write JSONL when `DATABASE_URL` was unset, so the 5-minute quickstart needed no Postgres. This rule doesn't say. Recommendation: keep that fallback for the CLI only, writing the same tables as JSONL.
+2. **`runs` has no `origin` (cli, bench, api) and no task link.** The demo's daily spend kill switch and keeping demo runs out of benchmark numbers both need one of them. Recommendation: an `origin` enum on `runs`; the task link comes with the benchmark tables.
+3. **`trace_steps` has no `model_id`.** At medium and high, the Haiku page reader runs next to the main model, so cost by model would have to be read from the payload. Recommendation: a nullable `model_id` foreign key on `trace_steps`.
+4. **`pages.url` is unique, so each URL keeps one version.** If a page changes between the agent's fetch and a verify fetch, the earlier text is overwritten. Recommendation: make (`url`, `content_hash`) unique instead, so quotes are checked against the exact text the agent read.
+5. **Where Exa's raw response lives.** Recommendation: in the committed raw results files (decision 22), outside the database.
