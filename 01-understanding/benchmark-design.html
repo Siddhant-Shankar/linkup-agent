@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What we benchmark</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE: a planning memo for one engineer, plain and exact, conclusion first.
+   IDEA: an eval scorecard. Each task is a tile; each benchmark is a row of checks.
+   PICTURE: 60 task tiles (Set A theirs, Set B ours) coloured by category, then a benchmarks-by-dimensions grid.
+   COLOUR and TYPE: the project's teal (ours) and amber (Exa) on white; Space Grotesk titles, Inter body.
+   LAYOUT: one reading column up to 1080px, section links on top, tables that stack on phones. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0e1517);--sunk:light-dark(#f1f5f5,#162023);--ink:light-dark(#142023,#e3ebec);
+  --muted:light-dark(#56666a,#97a8ab);--line:light-dark(#d5dddd,#2b393c);
+  --ours:light-dark(#0b7a6f,#4fc4b4);--ours-soft:light-dark(#dcf0ec,#133430);
+  --exa:light-dark(#a85a0a,#e8a65c);--exa-soft:light-dark(#f8ead8,#3a2a15);
+  --c1:#0b7a6f;--c2:#2f6fd6;--c3:#8a4fc7;--c4:#c2410c;--c5:#0f9d58;--c6:#6b7280;
+  --c7:#d4a017;--c8:#db2777;--c9:#0891b2;--c10:#4b5563}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,ui-sans-serif,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1080px;margin:0 auto;padding:0 max(4vw,16px) 72px}
+h1,h2,h3{font-family:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(30px,5vw,46px);font-weight:700}
+h2{font-size:clamp(24px,3.4vw,32px);font-weight:700;margin-bottom:12px}
+h3{font-size:18px;font-weight:600;margin:20px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--ours)}
+section{padding-top:56px}
+.muted{color:var(--muted)}.small{font-size:14px}
+nav.scroll{display:flex;gap:18px;padding:14px 0;border-bottom:1px solid var(--line);white-space:nowrap;overflow-x:auto;font-size:15px}
+nav.scroll a{flex:none;text-decoration:none;color:var(--muted)}nav.scroll a:hover{color:var(--ours)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:2}}
+html{scroll-padding-top:64px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:40px;padding-top:36px;align-items:start}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.lede{font-size:18px;margin-top:14px}
+.keys{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:10px}
+.keys li{padding-left:14px;border-left:3px solid var(--ours)}
+.tiles{background:var(--sunk);border-radius:14px;padding:20px}
+.tiles h3{margin:0 0 8px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px;margin-bottom:16px}
+.t{aspect-ratio:1;border-radius:4px;position:relative}
+.t.prop{background:transparent!important;border:2px dashed currentColor}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+.chips button{font:inherit;font-size:15px;min-height:40px;padding:6px 14px;border-radius:20px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chips button:focus-visible{outline:3px solid var(--ours);outline-offset:2px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:14px}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cat{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;color:#fff;white-space:nowrap}
+.flag{display:block;font-size:13px;color:var(--muted);margin-top:3px}
+.note{background:var(--sunk);border-radius:10px;padding:14px 16px;margin:16px 0;max-width:80ch}
+.note.exa{background:var(--exa-soft)}.note.ours{background:var(--ours-soft)}
+.matrix td,.matrix th{text-align:center;padding:8px 6px}
+.matrix td:first-child,.matrix th:first-child{text-align:left}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--ours)}
+.dot.half{background:transparent;border:2px solid var(--ours)}
+.scroll{overflow-x:auto}
+.dims{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:8px}
+.dim{border:1px solid var(--line);border-radius:12px;padding:16px}
+.dim h3{margin:0 0 4px;display:flex;gap:10px;align-items:baseline}
+.dim .tier{font-size:13px;font-family:Inter,sans-serif;font-weight:600;padding:1px 8px;border-radius:10px;background:var(--ours-soft);color:var(--ours)}
+.dim .tier.b{background:var(--sunk);color:var(--muted)}
+.dim p{font-size:15px;margin:6px 0 0}
+.dim .how{color:var(--muted)}
+.layers{display:grid;gap:10px;margin-top:10px}
+.layer{display:grid;grid-template-columns:200px minmax(0,1fr);gap:14px;padding:14px 16px;border-radius:10px;background:var(--ours-soft)}
+.layer.not{background:var(--sunk)}.layer.exa{background:var(--exa-soft)}
+.layer b{font-family:"Space Grotesk",sans-serif;font-size:17px}
+.layer .who{font-size:13px;color:var(--muted);display:block}
+@media(max-width:600px){.layer{grid-template-columns:minmax(0,1fr);gap:4px}.grid{gap:3px}
+ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
+ .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}
+ .stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;color:var(--muted)}
+ .stack td:empty{display:none}}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+footer li{margin-bottom:4px}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<nav class="scroll" aria-label="Sections">
+  <a href="#dataset">Our dataset</a><a href="#others">What others measure</a><a href="#dims">What we should measure</a><a href="#setb">Set B suggestions</a><a href="#harness">Is this harness engineering?</a><a href="#sources">Sources</a>
+</nav>
+
+<div class="hero">
+  <div>
+    <h1>Score every field four ways: right, cited, cheap and fast, with honest blanks counted apart</h1>
+    <p class="lede">Planning notes for the Linkup Agent vs Exa Agent benchmark, 5 Dec 2026. Nothing here is built yet; it says what to measure and why.</p>
+    <ul class="keys">
+      <li><b>The data today:</b> their 30 short lookups (Set A) are fixed. Our 30 (Set B) exist only as a category mix, still waiting on your yes.</li>
+      <li><b>The industry measures</b> accuracy with abstentions split out (SimpleQA), hard multi-hop finding (BrowseComp, FRAMES), wide table filling (WideSearch) and citation faithfulness (DeepResearch Bench). Vendors add cost and latency.</li>
+      <li><b>Exa's own Agent chart is row accuracy on WideSearch tables against cost per query.</b> Enrichment is the field Exa chose to compete on, so our enrichment lead has to be earned there, not assumed.</li>
+      <li><b>Yes, this is harness engineering.</b> The PDF says so in its first paragraph. Everything between Claude and Linkup's API is our harness; the index and the model are not.</li>
+    </ul>
+  </div>
+  <div class="tiles" aria-label="Task tiles: 30 in Set A, 30 proposed in Set B">
+    <h3>Set A: their 30 sample tasks (fixed)</h3>
+    <div class="grid" id="gA"></div>
+    <h3>Set B: our ~30 (proposed, not written yet)</h3>
+    <div class="grid" id="gB"></div>
+    <div class="legend" id="leg"></div>
+    <p class="small muted" style="margin:12px 0 0">Plus a separate tuning set of ~20 tasks in their six categories, never scored. Dashed tiles are proposals.</p>
+  </div>
+</div>
+
+<section id="dataset">
+  <h2>The dataset as it stands</h2>
+  <p>Set A is the CSV that came with the PDF, run unchanged and never tuned on. Every task lists output fields, so each one can also run with an <code>outputSchema</code>, which tests the "source URL for every field" rule on all 30.</p>
+  <div class="chips" role="group" aria-label="Filter by category" id="chips"></div>
+  <div class="scroll"><table class="stack" id="tA">
+    <thead><tr><th>#</th><th>Category</th><th>Task</th><th>Output fields</th></tr></thead><tbody></tbody>
+  </table></div>
+  <h3>What Set A does and doesn't test</h3>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Category</th><th>Tasks</th><th>What it really tests</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>company</td><td class="n">8</td><td>Entity lookup, two fields at once</td><td>Funding and headcount differ between sources; golds need a source and date</td></tr>
+      <tr><td>fresh</td><td class="n">6</td><td>Freshness of the index</td><td>"Latest" changes; record run date, date each gold, run both agents the same day</td></tr>
+      <tr><td>people</td><td class="n">5</td><td>Current role holders, plus one hop (prior employer, education)</td><td>Role changes; matches Linkup's GTM "people freshness" claim</td></tr>
+      <tr><td>finance</td><td class="n">5</td><td>Exact numbers from filings</td><td>Fiscal year vs calendar year; units; GAAP vs adjusted</td></tr>
+      <tr><td>longtail</td><td class="n">4</td><td>French and German queries, registries, INSEE, a single bakery</td><td>Agent must search in the task's language; Linkup's European angle may help</td></tr>
+      <tr><td>unanswerable</td><td class="n">2</td><td>Saying "not found" instead of inventing</td><td>The judge must score an honest null as correct</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note">Missing from Set A: enrichment of <code>input.data</code> rows, long lists, multi-step research and deep research. The PDF asks the agent to support enrichment, so Set B has to bring those, with the weighting disclosed and an equal-weight total shown beside it.</div>
+</section>
+
+<section id="others">
+  <h2>What public benchmarks measure</h2>
+  <p>Each benchmark picks a kind of question and one main score. The grid shows which of the dimensions below each one exercises. A filled dot means it is the main score; a ring means it is reported or implied.</p>
+  <div class="scroll"><table class="matrix" id="mx"></table></div>
+  <h3>One line on each</h3>
+  <div class="scroll"><table class="stack" id="bl">
+    <thead><tr><th>Benchmark</th><th>Who</th><th>Tasks</th><th>Main score</th><th>Why it matters to us</th></tr></thead><tbody></tbody>
+  </table></div>
+  <div class="note exa"><b>Exa Agent's launch post</b> plots Row-F1 on 100 English WideSearch tasks against cost per query, and counts a row right only when the entity and every enrichment column are right (they call cell-level F1 too lenient). It also lists the prices we planned around: low $0.025, medium $0.10, high $0.50, plus minimal $0.012 and xhigh $1.00. That settles the open price check in CLAUDE.md for the three levels we match.</div>
+  <div class="note ours"><b>Linkup's benchmarks page</b> reports SimpleQA (94% for its fast mode, Exa fast 63%), SealQA-0 (61% vs Exa Research Pro 45%), a GTM set (catching people's job changes: 74% vs Exa 14%), FinSearchComp tier 2 (82.4% vs Exa 42.0%) and a legal redlining test. All self-reported. The PDF says "take inspiration from our benchmarks", so these are the shapes to borrow for Set B.</div>
+</section>
+
+<section id="dims">
+  <h2>What we should measure</h2>
+  <p>Six headline numbers per agent and effort level, then breakdowns. Each borrows its scoring rule from a benchmark above, so a reviewer can recognise it.</p>
+  <div class="dims" id="dimbox"></div>
+  <h3>Plus the label the PDF asks for</h3>
+  <p>For every task where the two agents disagree, a cause from the traces: <b>retrieval</b> (the right page never came back from search), <b>reading</b> (it came back but the fact was missed or misread), <b>reasoning</b> (facts were there, the conclusion was wrong) or <b>harness</b> (our loop cut it off, dropped a query, timed out or broke the schema). That needs every query, returned URL, fetched page and quote in the trace.</p>
+</section>
+
+<section id="setb">
+  <h2>Suggestions for Set B</h2>
+  <p>Same total as proposed, reshaped so each part mirrors a public benchmark. These are suggestions for you to accept or change.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Part</th><th>Tasks</th><th>Modelled on</th><th>What it shows</th></tr></thead>
+    <tbody id="sb"></tbody>
+  </table></div>
+  <div class="note">Two cheap extras that reviewers respect: run Set A twice at low effort to show run-to-run spread (WideSearch reports Avg@N for this reason), and plot accuracy against dollars for low, medium and high, the way BrowseComp and Exa both show scaling with compute.</div>
+</section>
+
+<section id="harness">
+  <h2>Is this harness engineering? Yes</h2>
+  <p>A harness is everything wrapped around a model so it can do multi-step work reliably: tools, context, limits, feedback loops and records of what happened. The PDF opens by calling this "the work the role does every week: building the harness, running fair evals". Our plan builds the harness ourselves instead of using a framework, so almost all of our work is harness work. Here is where the line falls.</p>
+  <div class="layers" id="layers"></div>
+  <div class="note">"Harness" means two things here, and we build both. The <b>agent harness</b> is what answers questions. The <b>eval harness</b> (runner, judge, scorers) is what grades both agents. Keep them in separate packages, <code>lagent</code> and <code>bench</code>, so nobody can say the grader peeked at our agent's internals.</div>
+  <p>This is also why "harness" is one of the four disagreement causes. When we lose a task because the budget guard stopped a search or a query was deduped away, that is our fault, not Linkup's index. The PDF's "one harness change worth the most" conclusion is easiest to back with a small ablation: turn off one harness part (the page reader, the citation check, or the re-search step) and rerun the tuning set at low effort.</p>
+</section>
+
+<footer id="sources">
+  <b>Sources</b> (read 5 Dec 2026; vendor numbers are self-reported)
+  <ul id="src"></ul>
+  Copy saved at <code>linkup-agent/01-understanding/benchmark-design.html</code>.
+</footer>
+</main>
+
+<script>
+{
+const CATS={company:['company','--c1'],fresh:['fresh','--c2'],people:['people','--c3'],finance:['finance','--c4'],longtail:['longtail','--c9'],unanswerable:['unanswerable','--c6'],
+ enrich:['enrichment (input.data)','--c5'],list:['long list','--c7'],multi:['multi-step','--c8'],deep:['deep research','--c10']};
+const col=k=>`var(${CATS[k][1]})`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const A=[[1, "company", "Who is the current CEO of Anthropic and where is the company headquartered?", "ceo, hq_city"], [2, "company", "What was the size and date of Mistral AI's most recent funding round?", "amount_usd, date"], [3, "company", "Who founded Perplexity AI and in what year?", "founders, year"], [4, "company", "Where is Cohere headquartered and who is its CEO?", "ceo, hq_city"], [5, "company", "What is Exa (exa.ai)'s total disclosed funding and its latest round?", "total_funding, latest_round"], [6, "company", "How many employees does Hugging Face have, approximately?", "employees"], [7, "company", "Who is the CEO of Datadog and where is it headquartered?", "ceo, hq_city"], [8, "company", "What does the startup Linkup (linkup.so) sell, and where is it based?", "product, hq_city"], [9, "fresh", "What is the latest stable release version of Python?", "version, release_date"], [10, "fresh", "What was Nvidia's revenue in its most recently reported fiscal quarter?", "quarter, revenue_usd"], [11, "fresh", "Who won the most recent Formula 1 World Drivers' Championship?", "driver, season"], [12, "fresh", "What is the current federal funds target rate range set by the US Federal Reserve?", "range, decided_on"], [13, "fresh", "What is the latest Claude model released by Anthropic?", "model, release_date"], [14, "fresh", "What was the most recent large acquisition announced by Salesforce?", "target, price, announced"], [15, "people", "Who is the CFO of Shopify, and where did they work before?", "name, previous_employer"], [16, "people", "Who is the CTO of Stripe?", "name"], [17, "people", "Who is the current Chief Scientist at Meta AI (FAIR) or Meta Superintelligence Labs?", "name"], [18, "people", "Who is the CEO of Mistral AI and where did they study?", "name, education"], [19, "people", "Who is the head of the European Central Bank and since when?", "name, since"], [20, "finance", "What was Apple's total net sales in its most recent fiscal year, per its 10-K?", "fiscal_year, net_sales_usd"], [21, "finance", "What was Microsoft's operating margin in its most recent fiscal year?", "fiscal_year, operating_margin_pct"], [22, "finance", "What was Tesla's total automotive deliveries in its most recent reported year?", "year, deliveries"], [23, "finance", "What is Alphabet's most recently reported quarterly capital expenditure?", "quarter, capex_usd"], [24, "finance", "What dividend per share did Coca-Cola most recently declare?", "amount_usd, declared"], [25, "longtail", "Quelle est l'adresse du siège social de Mistral AI selon le registre des entreprises français ?", "address, siren"], [26, "longtail", "Was ist die Adresse des Hauptsitzes von DeepL in Köln?", "address"], [27, "longtail", "What year was the Paris bakery 'Du Pain et des Idées' founded, and by whom?", "year, founder"], [28, "longtail", "What is the population of Annecy, France per the latest INSEE figure?", "population, year"], [29, "unanswerable", "What was the exact internal codename of Linkup's first search index in 2023?", "codename"], [30, "unanswerable", "What was the exact headcount of Linkup's engineering team on January 1, 2024?", "headcount"]];
+const B=[['enrich',15],['list',5],['multi',5],['deep',3],['unanswerable',2]];
+const NOTES={9:'Gold must be dated',10:'Gold must be dated',11:'Gold must be dated',12:'Gold must be dated',13:'Gold must be dated',14:'Gold must be dated',25:'French query; registry source',26:'German query',29:'Correct answer is "not found"',30:'Correct answer is "not found"'};
+document.getElementById('gA').innerHTML=A.map(t=>`<div class="t" title="${esc('#'+t[0]+' '+t[1])}" style="background:${col(t[1])}"></div>`).join('');
+document.getElementById('gB').innerHTML=B.flatMap(([k,n])=>Array(n).fill(k)).map(k=>`<div class="t prop" title="${esc(CATS[k][0])}" style="color:${col(k)}"></div>`).join('');
+document.getElementById('leg').innerHTML=Object.keys(CATS).map(k=>`<span><i style="background:${col(k)}"></i>${esc(CATS[k][0])}</span>`).join('');
+const body=document.querySelector('#tA tbody');
+const draw=f=>{body.innerHTML=A.filter(t=>f==='all'||t[1]===f).map(t=>`<tr><td class="n">${t[0]}</td><td><span class="cat" style="background:${col(t[1])}">${esc(t[1])}</span></td><td>${esc(t[2])}${NOTES[t[0]]?`<span class="flag">${esc(NOTES[t[0]])}</span>`:''}</td><td><code>${esc(t[3])}</code></td></tr>`).join('')};
+const cs=['all','company','fresh','people','finance','longtail','unanswerable'];
+const chips=document.getElementById('chips');
+chips.innerHTML=cs.map(c=>`<button type="button" id="chip-${c}" data-c="${c}" aria-pressed="${c==='all'}">${c==='all'?'All 30':esc(c)+' · '+A.filter(t=>t[1]===c).length}</button>`).join('');
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;chips.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw(b.dataset.c)});
+draw('all');
+
+const D=['Accuracy','Abstention','Freshness','Width','Depth','Citations','Cost','Latency','Effort scaling','Multilingual'];
+const BM=[
+ ['SimpleQA','OpenAI','4,326 short fact questions','Correct / wrong / not attempted, and an F-score of the two','Same shape as Set A. Its split of wrong vs not-attempted is the rule we want for honest nulls.',{0:2,1:2}],
+ ['BrowseComp','OpenAI','1,266 hard-to-find facts','Accuracy; also calibration and accuracy vs compute','Deep, persistent search. Where we expect to concede at high effort.',{0:2,4:2,8:1,1:1}],
+ ['FRAMES','Google','824 questions needing 2 to 15 sources','Accuracy across fact, fetch and reason','Multi-hop. Its fact/fetch/reason split is close to our retrieval/reading/reasoning labels.',{0:2,4:2}],
+ ['WideSearch','ByteDance Seed','200 table tasks (EN + ZH)','Success rate, row F1, item F1; Avg@N over runs','Enrichment and lists. Exa uses its English half for Exa Agent.',{0:1,3:2,9:1}],
+ ['FreshQA','Google / UMass','~600 questions, some fast-changing or false-premise','Strict and relaxed accuracy by how fast the answer changes','Our fresh category, and why golds need dates.',{0:2,2:2,1:1}],
+ ['SealQA','Academic','Questions where search results conflict or mislead','Accuracy on noisy results','Tests reading and judging sources. Linkup reports Seal-0.',{0:2,4:1}],
+ ['FinSearchComp','Academic','635 finance questions','Strict accuracy, three tiers','Our finance category. Linkup reports tier 2 and 3.',{0:2,2:1}],
+ ['DeepResearch Bench','Academic','100 PhD-level research tasks','Report quality (RACE) and citation accuracy (FACT)','The only one that checks if a cited page really supports the claim.',{5:2,4:1}],
+ ['Linkup GTM','Linkup','People and company records','Job changes caught, enrichment, funding accuracy','Freshness on people and companies, a Linkup claimed strength.',{2:2,3:2,0:1}],
+ ['Exa Agent eval','Exa','100 WideSearch tasks','Row-F1 vs cost per query','Exa grades its agent on width and cost together.',{3:2,6:2}],
+ ['Exa search evals','Exa','SimpleQA; 1,000 MS MARCO queries','Factuality; LLM-judged result quality 1 to 5','LLM judging is accepted practice; the PDF hints at it too.',{0:2}]
+];
+document.getElementById('mx').innerHTML=`<thead><tr><th>Benchmark</th>${D.map(d=>`<th>${esc(d)}</th>`).join('')}</tr></thead><tbody>`+
+ BM.map(b=>`<tr><td>${esc(b[0])}</td>${D.map((_,i)=>`<td>${b[5][i]===2?'<span class="dot" aria-label="main score"></span>':b[5][i]===1?'<span class="dot half" aria-label="reported"></span>':''}</td>`).join('')}</tr>`).join('')+
+ `<tr><td><b>Ours (proposed)</b></td>${D.map(()=>'<td><span class="dot" aria-label="measured"></span></td>').join('')}</tr></tbody>`;
+document.querySelector('#bl tbody').innerHTML=BM.map(b=>`<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td><td>${esc(b[3])}</td><td>${esc(b[4])}</td></tr>`).join('');
+
+const DIMS=[
+ ['1. Accuracy, three ways','Headline','Correct, wrong and blank counted separately, per field. Blind LLM judge against dated golds; 30 answers hand-graded to check the judge.','SimpleQA'],
+ ['2. Cost per correct answer','Headline','Total $ (Linkup + Claude tokens, or Exa price) divided by correct answers, at each effort level.','Exa Agent eval, our win case'],
+ ['3. Citation precision','Headline','Share of cited fields where the page was really fetched and the quote supports the value. Exa checked the same way.','DeepResearch Bench FACT'],
+ ['4. Latency','Headline','Median and p90 wall time per effort level.','Vendor evals'],
+ ['5. Effort curve','Headline','Accuracy against $ for low, medium, high. Shows each level really goes deeper (a PDF requirement).','BrowseComp scaling'],
+ ['6. Reliability','Headline','Schema-valid outputs, failures and timeouts, and spread across two runs of Set A at low.','WideSearch Avg@N'],
+ ['Honest blanks','Breakdown','Unanswerable tasks: "not found" scores as correct. Also wrong-answer rate on answerable ones.','SimpleQA, FreshQA'],
+ ['Freshness','Breakdown','Accuracy on fresh and people tasks, with run date and gold date recorded.','FreshQA, Linkup GTM'],
+ ['Width','Breakdown','For tables: strict rows (entity and every column right) and item F1.','WideSearch, Exa'],
+ ['Depth','Breakdown','Multi-step and deep research tasks, reported honestly even where we lose.','FRAMES, BrowseComp'],
+ ['Language','Breakdown','Longtail French and German tasks scored on their own.','WideSearch EN/ZH']
+];
+document.getElementById('dimbox').innerHTML=DIMS.map(d=>`<div class="dim"><h3>${esc(d[0])}<span class="tier ${d[1]==='Headline'?'':'b'}">${esc(d[1])}</span></h3><p>${esc(d[2])}</p><p class="how small">Borrowed from: ${esc(d[3])}</p></div>`).join('');
+
+const SB=[
+ ['GTM enrichment','10','Linkup GTM, WideSearch','10 to 20 rows each of people and companies: current title, recent job change, last funding round. Where Linkup claims its biggest lead over Exa.'],
+ ['Finance enrichment','5','FinSearchComp','Rows of companies with filing numbers (revenue, margin, capex). Exact numbers, easy to score.'],
+ ['Long lists','5','WideSearch (Exa\'s own test)','"All X that Y" tables. Head to head on Exa\'s chosen ground; report strict rows and item F1.'],
+ ['Conflicting sources','3','SealQA','Facts where top results disagree or are outdated. Tests reading, not just retrieval.'],
+ ['Multi-step','4','FRAMES','Two or three hops across sources.'],
+ ['Deep research at high','3','BrowseComp, DeepResearch Bench','Expected loss, shown openly.']
+];
+document.getElementById('sb').innerHTML=SB.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td class="n">${r[1]}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('')+
+ `<tr><td class="muted">Unanswerable</td><td class="n">0</td><td>SimpleQA</td><td class="muted">Dropped from B as Set A already has 2; or keep 2 and cut multi-step to 2.</td></tr>`;
+
+const L=[
+ ['ours','The loop','Ours: harness','Our own tool-use loop on the Claude Messages API: plan sub-questions, run searches and fetches in parallel, decide when to stop.'],
+ ['ours','Effort budgets','Ours: harness','Effort → model, $ cap, search/fetch/round/time limits; dedupe near-identical queries, reuse fetched pages, tell the model how much budget is left.'],
+ ['ours','Tools and context','Ours: harness','How linkup_search and linkup_fetch are described to Claude, which depth to call, how results are trimmed, and the Haiku page reader that turns long pages into quotes.'],
+ ['ours','Prompts','Ours: harness','System and planning prompts: search in the task\'s language, prefer primary sources, return null with a reason rather than guess.'],
+ ['ours','Output and checks','Ours: harness','Schema-valid output plus a separate citations map; verify each URL was seen and each quote is on the page; one re-search for weak fields at high.'],
+ ['ours','Trace','Ours: harness','Every call logged with tokens, $ and time. This is what lets us label disagreements.'],
+ ['not','Linkup index and ranking','Linkup: not ours','What /search returns is Linkup\'s product. Misses here are "retrieval" and count as findings about the index.'],
+ ['not','Claude models','Anthropic: not ours','Haiku, Sonnet and Opus reasoning. We choose the model per effort, which is a harness decision, but not how it thinks.'],
+ ['exa','Exa Agent','Exa: black box','Called through its API with the same inputs. We see only its answer, citations, cost and time.']
+];
+document.getElementById('layers').innerHTML=L.map(l=>`<div class="layer ${l[0]==='ours'?'':l[0]}"><div><b>${esc(l[1])}</b><span class="who">${esc(l[2])}</span></div><div>${esc(l[3])}</div></div>`).join('');
+
+const S=[
+ ['Linkup take-home PDF and sample_30_tasks.csv','#'],
+ ['Linkup benchmarks','https://www.linkup.so/benchmarks'],
+ ['Exa Agent launch post','https://exa.ai/blog/exa-agent'],
+ ['Exa search evals','https://exa.ai/blog/api-evals'],
+ ['SimpleQA (OpenAI)','https://openai.com/index/introducing-simpleqa/'],
+ ['BrowseComp (OpenAI)','https://openai.com/index/browsecomp/'],
+ ['FRAMES (Google)','https://arxiv.org/abs/2409.12941'],
+ ['WideSearch (ByteDance Seed)','https://arxiv.org/abs/2508.07999'],
+ ['FreshQA','https://arxiv.org/abs/2310.03214'],
+ ['DeepResearch Bench','https://arxiv.org/abs/2506.11763'],
+ ['What is harness engineering (DigitalOcean)','https://www.digitalocean.com/resources/articles/what-is-harness-engineering']
+];
+document.getElementById('src').innerHTML=S.map(s=>s[1]==='#'?`<li>${esc(s[0])} (project files)</li>`:`<li><a href="${esc(s[1])}">${esc(s[0])}</a></li>`).join('');
+}
+</script>
+</body>
+</html>

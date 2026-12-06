@@ -1,0 +1,93 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Linkup Agent: system diagrams</title>
+<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#222}h2{margin-top:2.5rem;border-bottom:1px solid #ddd}p{color:#555}.mermaid{background:#fafafa;border:1px solid #eee;border-radius:8px;padding:1rem}</style>
+<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";mermaid.initialize({startOnLoad:true});</script>
+</head><body><h1>Linkup Agent: system diagrams</h1><p>Design for review, before any code (5 Dec 2026). Source: system-diagrams.md</p><h2>1. Components</h2><p>How the pieces fit. One agent core is shared by the CLI, the benchmark runner and the optional HTTP API. Exa is only called by the benchmark, as the opponent.</p><pre class="mermaid">flowchart LR
+  subgraph Entry[&quot;Ways in&quot;]
+    CLI[&quot;CLI&lt;br/&gt;lagent run&quot;]
+    BENCH[&quot;Bench runner&lt;br/&gt;bench/&quot;]
+    API[&quot;HTTP API (optional)&lt;br/&gt;/agent/runs + SSE&quot;]
+  end
+  subgraph Core[&quot;lagent core: async run(params, on_event)&quot;]
+    PARSE[&quot;Input validation&lt;br/&gt;query, effort, outputSchema, input.data&quot;]
+    CFG[&quot;Effort config&lt;br/&gt;model, caps, rounds&quot;]
+    LOOP[&quot;Agent loop&lt;br/&gt;Claude Messages API&quot;]
+    GUARD[&quot;Budget guard&lt;br/&gt;$ / calls / time, dedupe, page cache&quot;]
+    TOOLS[&quot;Tools&lt;br/&gt;linkup_search, linkup_fetch&quot;]
+    READER[&quot;Page reader&lt;br/&gt;Haiku: page to quotes&quot;]
+    VERIFY[&quot;Citation verifier&lt;br/&gt;URL seen, quote on page&quot;]
+    TRACE[&quot;Trace recorder&lt;br/&gt;calls, tokens, $, time&quot;]
+  end
+  subgraph Ext[&quot;External services&quot;]
+    CLAUDE[(&quot;Anthropic API&lt;br/&gt;Haiku / Sonnet / Opus 5.5&quot;)]
+    LINKUP[(&quot;Linkup&lt;br/&gt;/search, /fetch&quot;)]
+    EXA[(&quot;Exa Agent API&lt;br/&gt;opponent only&quot;)]
+  end
+  STORE[(&quot;results/*.jsonl&lt;br/&gt;answers + traces&quot;)]
+  CLI --&gt; PARSE
+  BENCH --&gt; PARSE
+  API --&gt; PARSE
+  PARSE --&gt; CFG --&gt; LOOP
+  LOOP &lt;--&gt; CLAUDE
+  LOOP --&gt; GUARD --&gt; TOOLS --&gt; LINKUP
+  TOOLS --&gt; READER --&gt; CLAUDE
+  LOOP --&gt; VERIFY
+  LOOP -.events.-&gt; TRACE --&gt; STORE
+  BENCH --&gt; EXA
+  EXA --&gt; STORE
+</pre><h2>2. The agent loop (one run)</h2><p>What happens inside a single run. The budget guard sits between Claude and Linkup on every call, which is what makes effort levels real and keeps cost under Exa&#x27;s price.</p><pre class="mermaid">flowchart TD
+  IN[&quot;Task in&lt;br/&gt;query + effort + schema? + rows?&quot;] --&gt; MODE{&quot;input.data&lt;br/&gt;rows?&quot;}
+  MODE -- yes --&gt; FAN[&quot;Split per row&lt;br/&gt;each row gets its own budget&quot;]
+  MODE -- no --&gt; PLAN
+  FAN --&gt; PLAN
+  PLAN[&quot;Claude plans sub-questions&lt;br/&gt;and requests several tool calls&quot;] --&gt; G{&quot;Budget guard&lt;br/&gt;under $ / call / round / time cap?&lt;br/&gt;duplicate query? page cached?&quot;}
+  G -- &quot;refuse / skip&quot; --&gt; NOTE[&quot;Return &#x27;skipped&#x27; + budget left&quot;]
+  G -- allow --&gt; EXEC[&quot;Run linkup_search / linkup_fetch&lt;br/&gt;in parallel&quot;]
+  EXEC --&gt; CONDENSE[&quot;Long pages condensed to quotes&lt;br/&gt;(Haiku reader, medium/high)&quot;]
+  CONDENSE --&gt; RES[&quot;Tool results + &#x27;budget left&#x27;&lt;br/&gt;sent back to Claude&quot;]
+  NOTE --&gt; RES
+  RES --&gt; DONE{&quot;Enough to answer?&lt;br/&gt;or caps hit?&quot;}
+  DONE -- &quot;no, rounds left&quot; --&gt; PLAN
+  DONE -- yes --&gt; ANS[&quot;Draft answer&lt;br/&gt;fields + url + quote&quot;]
+  ANS --&gt; VER[&quot;Verify every citation&lt;br/&gt;URL seen in this run? quote on page?&quot;]
+  VER -- &quot;weak field, high effort only&quot; --&gt; RE[&quot;One targeted re-search&quot;] --&gt; ANS
+  VER --&gt; OUT[&quot;Output: schema-valid JSON&lt;br/&gt;+ citations map, unsupported fields null&quot;]
+  OUT --&gt; TR[&quot;Trace: every step with tokens, $ and time&quot;]
+</pre><h2>3. The benchmark pipeline</h2><p>From tasks to the README. Freezing happens before any test run, scoring is blind, and each disagreement is traced back to a cause.</p><pre class="mermaid">flowchart LR
+  subgraph Prep[&quot;1. Prepare, before any test run&quot;]
+    SAMP[&quot;Their 30 sample tasks&lt;br/&gt;(CSV, unchanged)&quot;]
+    OWN[&quot;Our own tasks&lt;br/&gt;enrichment, lists, multi-step&quot;]
+    GOLD[&quot;Gold answers&lt;br/&gt;dated, for both sets&quot;]
+    TUNEW[&quot;Our tuning tasks (~20)&lt;br/&gt;same 6 categories&quot;] --&gt; TUNE[&quot;Tuning set&quot;]
+    SAMP --&gt; SETA[&quot;Set A (30)&lt;br/&gt;FROZEN, never tuned on&quot;]
+    OWN --&gt; SETB[&quot;Set B (~30)&lt;br/&gt;FROZEN, weighting disclosed&quot;]
+    SETA --&gt; TEST[&quot;Test sets A + B&quot;]
+    SETB --&gt; TEST
+    GOLD --&gt; TEST
+    TUNE --&gt; CFGF[&quot;Agent config&lt;br/&gt;tagged v1-frozen&quot;]
+  end
+  subgraph Run[&quot;2. Run at matched effort&quot;]
+    TEST --&gt; LA[&quot;Linkup Agent&lt;br/&gt;low / medium / high&quot;]
+    TEST --&gt; EA[&quot;Exa Agent&lt;br/&gt;low / medium / high&quot;]
+    CFGF --&gt; LA
+    LA --&gt; RAW[(&quot;raw results + traces&lt;br/&gt;JSONL&quot;)]
+    EA --&gt; RAW
+  end
+  subgraph Score[&quot;3. Score&quot;]
+    RAW --&gt; BLIND[&quot;Blind relabel A / B&quot;]
+    BLIND --&gt; JUDGE[&quot;LLM judge: quality&quot;]
+    RAW --&gt; FIELD[&quot;Field by field vs gold&lt;br/&gt;correct / wrong / blank&quot;]
+    RAW --&gt; CITE[&quot;Citation check&lt;br/&gt;fetch URL, find quote&quot;]
+    RAW --&gt; COST[&quot;Cost + latency&lt;br/&gt;from traces&quot;]
+    JUDGE --&gt; HAND[&quot;30 hand-graded&lt;br/&gt;judge sanity check&quot;]
+  end
+  subgraph Explain[&quot;4. Explain&quot;]
+    JUDGE --&gt; DIS[&quot;Disagreements&quot;]
+    FIELD --&gt; DIS
+    DIS --&gt; CAUSE[&quot;Label cause from traces:&lt;br/&gt;retrieval / reading /&lt;br/&gt;reasoning / harness&quot;]
+    COST --&gt; TABLE[&quot;Results table&lt;br/&gt;per category + per effort&lt;br/&gt;weighted AND unweighted&quot;]
+    CITE --&gt; TABLE
+    HAND --&gt; TABLE
+    CAUSE --&gt; README[&quot;README write-up:&lt;br/&gt;index beats/trails, top harness change,&lt;br/&gt;what Linkup should build&quot;]
+    TABLE --&gt; README
+  end
+</pre></body></html>

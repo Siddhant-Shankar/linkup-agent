@@ -1,0 +1,286 @@
+<title>Linkup Agent vs Exa</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; a horizontal pipeline that stacks on phones; teal = our Linkup agent, amber = Exa Agent */
+:root{
+  --bg:#f4f6f6; --surface:#ffffff; --sunk:#e9eeee; --fg:#142023; --muted:#56666a; --line:#d5dddd;
+  --ours:#0b7a6f; --ours-soft:#dcf0ec; --theirs:#a85a0a; --theirs-soft:#f8ead8;
+  --llm:#5b5fc7; --llm-soft:#e5e6f8; --neutral:#8a9a9d;
+  --f-display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1517; --surface:#162023; --sunk:#1d292c; --fg:#e3ebec; --muted:#97a8ab; --line:#2b393c;
+  --ours:#4fc4b4; --ours-soft:#133430; --theirs:#e8a65c; --theirs-soft:#3a2a15;
+  --llm:#9a9ef0; --llm-soft:#262a4a; --neutral:#6f8084; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1517; --surface:#162023; --sunk:#1d292c; --fg:#e3ebec; --muted:#97a8ab; --line:#2b393c;
+  --ours:#4fc4b4; --ours-soft:#133430; --theirs:#e8a65c; --theirs-soft:#3a2a15;
+  --llm:#9a9ef0; --llm-soft:#262a4a; --neutral:#6f8084; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:16px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:960px;margin:0 auto;padding-block:44px 72px;display:flex;flex-direction:column;gap:64px}
+h1,h2,h3{font-family:var(--f-display);line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:clamp(2rem,5.5vw,3.1rem);font-weight:700;letter-spacing:-.015em}
+h2{font-size:1.65rem;font-weight:700}
+h3{font-size:1.05rem;font-weight:500}
+p{margin:0;max-width:66ch}
+code,.mono{font-family:var(--f-mono);font-size:.86em}
+.eyebrow{font-size:.74rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+section{display:flex;flex-direction:column;gap:20px}
+.muted{color:var(--muted)}
+.lede{font-size:1.15rem}
+.ours-t{color:var(--ours);font-weight:600} .theirs-t{color:var(--theirs);font-weight:600}
+
+/* hero verdict strip */
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:6px}
+.vd{border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.vd.ours{background:var(--ours-soft)} .vd.theirs{background:var(--theirs-soft)} .vd.both{background:var(--sunk)}
+.vd b{font-family:var(--f-display);font-size:1.02rem}
+.vd span{font-size:.92rem;color:var(--muted)}
+
+/* pipeline */
+.pipe{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,2.4fr) auto minmax(0,1fr);gap:10px;align-items:stretch}
+.node{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.node h3{font-size:1rem}
+.node p{font-size:.88rem;color:var(--muted)}
+.arrow{display:flex;align-items:center;justify-content:center;color:var(--neutral);font-family:var(--f-mono)}
+.arrow::before{content:"→";font-size:1.3rem}
+.loop{border:2px solid var(--ours);background:var(--ours-soft);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.loop-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.loop-head h3{color:var(--ours)}
+.loop-head span{font-size:.8rem;color:var(--muted);font-family:var(--f-mono)}
+.loop-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.loop-steps .node{padding:10px 12px}
+.claude-node{border-color:var(--llm);background:var(--llm-soft)}
+.cycle{font-size:.82rem;color:var(--ours);font-family:var(--f-mono);text-align:center}
+@media (max-width:760px){
+  .pipe{grid-template-columns:minmax(0,1fr)}
+  .arrow::before{content:"↓"}
+  .loop-steps{grid-template-columns:minmax(0,1fr)}
+}
+
+/* example */
+.example{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}
+.pane{background:var(--surface);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.pane-h{padding:10px 14px;border-bottom:1px solid var(--line);font-size:.78rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+pre{margin:0;padding:12px 14px;font-family:var(--f-mono);font-size:.78rem;line-height:1.55;overflow-x:auto;white-space:pre;color:var(--fg)}
+.k{color:var(--muted)} .s{color:var(--ours)} .n{color:var(--theirs)} .c{color:var(--llm)}
+.note{font-size:.88rem;color:var(--muted)}
+
+/* effort */
+.efforts{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.eff{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.eff-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.eff-top h3{font-size:1.25rem;font-weight:700}
+.price{font-family:var(--f-mono);font-size:.9rem;color:var(--theirs);font-variant-numeric:tabular-nums}
+.bar{height:12px;border-radius:6px;background:var(--sunk);display:flex;overflow:hidden}
+.bar i{display:block;height:100%}
+.bar .t{background:var(--ours)} .bar .l{background:var(--llm)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;font-size:.9rem}
+dt{color:var(--muted)} dd{margin:0;font-variant-numeric:tabular-nums}
+
+/* benchmark */
+.bench-flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1.4fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:stretch}
+.agents{display:flex;flex-direction:column;gap:8px;min-width:0}
+.agents .node.ours{border-color:var(--ours)} .agents .node.theirs{border-color:var(--theirs)}
+.agents .node.ours h3{color:var(--ours)} .agents .node.theirs h3{color:var(--theirs)}
+@media (max-width:760px){.bench-flow{grid-template-columns:minmax(0,1fr)}}
+.mix{display:flex;flex-direction:column;gap:8px}
+.mix-row{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr) 2.2rem;gap:10px;align-items:center;font-size:.9rem}
+.mix-row .track{height:14px;background:var(--sunk);border-radius:4px;overflow:hidden}
+.mix-row .fill{height:100%;border-radius:4px}
+.mix-row .num{font-family:var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+.f-ours{background:var(--ours)} .f-theirs{background:var(--theirs)} .f-open{background:var(--neutral)}
+@media (max-width:520px){.mix-row{grid-template-columns:minmax(0,1fr) 2.2rem}.mix-row .track{grid-column:1 / -1;order:3}}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;counter-reset:m}
+.metric{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.metric b{font-family:var(--f-display);font-size:.98rem}
+.metric span{font-size:.86rem;color:var(--muted)}
+.metric .rank{font-family:var(--f-mono);font-size:.75rem;color:var(--ours)}
+
+/* win/lose */
+.wl{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.col-h{display:flex;align-items:center;gap:8px;font-family:var(--f-display);font-weight:700;font-size:1.1rem}
+.dot{width:10px;height:10px;border-radius:50%}
+.case{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--neutral);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.case.ours{border-left-color:var(--ours)} .case.theirs{border-left-color:var(--theirs)}
+.case b{font-size:.97rem}
+.case span{font-size:.88rem;color:var(--muted)}
+.honest{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.honest div{background:var(--sunk);border-radius:8px;padding:12px 14px;font-size:.9rem}
+.honest b{display:block;font-family:var(--f-display);margin-bottom:2px}
+footer{font-size:.84rem;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+@media (prefers-reduced-motion: no-preference){.loop{transition:box-shadow .2s}.loop:hover{box-shadow:0 0 0 4px var(--ours-soft)}}
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:16px">
+    <span class="eyebrow">Take-home explainer · plan as of 2 Dec 2026</span>
+    <h1>A Linkup research agent, priced to match Exa Agent</h1>
+    <p class="lede">Claude runs a research loop whose only web tools are Linkup search and fetch. We give it and Exa Agent the same tasks at the same price per effort level, grade both blind, and report where each one wins.</p>
+    <div class="verdict">
+      <div class="vd ours"><b>Where we expect to win</b><span>Filling in company tables cheaply, cost per correct answer at low and medium, and citations you can check.</span></div>
+      <div class="vd theirs"><b>Where we expect to lose</b><span>Deep research at high effort, and long lists that need wide recall.</span></div>
+      <div class="vd both"><b>Not results yet</b><span>These are predictions. The benchmark runs Friday and the numbers decide.</span></div>
+    </div>
+  </header>
+
+  <section>
+    <span class="eyebrow">1 · How one run works</span>
+    <h2>Claude loops over Linkup until it can answer, or the budget runs out</h2>
+    <div class="pipe">
+      <div class="node">
+        <h3>Task in</h3>
+        <p>A question, an effort level, an optional JSON schema for the answer, and optional rows to fill in.</p>
+      </div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="loop">
+        <div class="loop-head"><h3>The research loop</h3><span>repeats each round</span></div>
+        <div class="loop-steps">
+          <div class="node claude-node"><h3>Claude decides</h3><p>Plans sub-questions and asks for several searches or fetches at once.</p></div>
+          <div class="node"><h3>Budget guard</h3><p>Skips near-duplicate queries, reuses pages already fetched, refuses calls past the cap.</p></div>
+          <div class="node"><h3>Linkup calls</h3><p><code>linkup_search</code> and <code>linkup_fetch</code> run in parallel. Long pages are condensed to quotes.</p></div>
+        </div>
+        <div class="cycle">results + "budget left" go back to Claude ↺</div>
+      </div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="node">
+        <h3>Cited answer + trace</h3>
+        <p>Every field has a value, a source URL and a quote, or is null. We check each URL was really seen and each quote is on the page.</p>
+      </div>
+    </div>
+    <p class="note">The tools are plain Claude API tool definitions, not MCP. Our own Python runs them, which is what lets us enforce the budget and log every step.</p>
+
+    <h3 style="margin-top:8px">A worked example: filling in two companies at low effort</h3>
+    <div class="example">
+      <div class="pane">
+        <div class="pane-h"><span>Input</span><span>effort: low</span></div>
+<pre><span class="k">query</span>  <span class="s">"Find the founder and HQ city"</span>
+<span class="k">schema</span> { founder: string,
+          hq_city: string }
+<span class="k">rows</span>   [ { company: <span class="s">"Acme Robotics"</span> },
+         { company: <span class="s">"Brightline Labs"</span> } ]</pre>
+      </div>
+      <div class="pane">
+        <div class="pane-h"><span>Output</span><span>cited per field</span></div>
+<pre>{ company: <span class="s">"Acme Robotics"</span>,
+  founder: { value: <span class="s">"Jane Ortiz"</span>,
+    url: <span class="s">"acmerobotics.com/about"</span>,
+    quote: <span class="s">"founded by Jane Ortiz"</span> },
+  hq_city: { value: <span class="n">null</span>,
+    reason: <span class="s">"no source found"</span> } }</pre>
+      </div>
+      <div class="pane">
+        <div class="pane-h"><span>Trace</span><span>one line per step</span></div>
+<pre><span class="c">llm</span>    haiku-5.5  2.1k in   $0.0003
+<span class="s">search</span> "Acme Robotics founder"  $0.005
+<span class="k">skip</span>   "Acme Robotics founders" (dup)
+<span class="s">fetch</span>  acmerobotics.com/about  $0.001
+<span class="k">check</span>  founder: url seen, quote found
+<span class="k">end</span>    $0.018 total · 3.4 s · 3 searches</pre>
+      </div>
+    </div>
+    <p class="note">The companies and values are made up to show the shape. An honest null scores better than a confident wrong answer.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">2 · Effort levels</span>
+    <h2>Each level gets exactly what Exa charges for that level</h2>
+    <p>The dollar cap covers Linkup calls and Claude tokens together. Cheap models at low and medium leave most of the budget for searching, which is where our cost advantage comes from.</p>
+    <div class="legend"><span><i style="background:var(--ours)"></i>Linkup calls (estimated)</span><span><i style="background:var(--llm)"></i>Claude tokens (estimated)</span><span><i style="background:var(--sunk);border:1px solid var(--line)"></i>headroom under the cap</span></div>
+    <div class="efforts">
+      <div class="eff">
+        <div class="eff-top"><h3>Low</h3><span class="price">cap $0.025</span></div>
+        <div class="bar" role="img" aria-label="About 0.017 dollars of Linkup calls and 0.003 of Claude tokens out of 0.025"><i class="t" style="width:68%"></i><i class="l" style="width:12%"></i></div>
+        <dl><dt>Model</dt><dd>Claude Haiku 5.5</dd><dt>Searches</dt><dd>up to 3</dd><dt>Fetches</dt><dd>up to 2</dd><dt>Rounds</dt><dd>2</dd><dt>Checks</dt><dd>source URL was seen</dd><dt>Time cap</dt><dd>30 s</dd></dl>
+      </div>
+      <div class="eff">
+        <div class="eff-top"><h3>Medium</h3><span class="price">cap $0.10</span></div>
+        <div class="bar" role="img" aria-label="About 0.036 dollars of Linkup calls and 0.054 of Claude tokens out of 0.10"><i class="t" style="width:36%"></i><i class="l" style="width:54%"></i></div>
+        <dl><dt>Model</dt><dd>Claude Sonnet 5.5, Haiku reads pages</dd><dt>Searches</dt><dd>up to 6, one deep</dd><dt>Fetches</dt><dd>up to 6</dd><dt>Rounds</dt><dd>4</dd><dt>Checks</dt><dd>URL and quote on page</dd><dt>Time cap</dt><dd>90 s</dd></dl>
+      </div>
+      <div class="eff">
+        <div class="eff-top"><h3>High</h3><span class="price">cap $0.50</span></div>
+        <div class="bar" role="img" aria-label="About 0.17 dollars of Linkup calls and 0.28 of Claude tokens out of 0.50"><i class="t" style="width:34%"></i><i class="l" style="width:56%"></i></div>
+        <dl><dt>Model</dt><dd>Claude Opus 5.5, Haiku reads pages</dd><dt>Searches</dt><dd>up to 16, two deep</dd><dt>Fetches</dt><dd>up to 15</dd><dt>Rounds</dt><dd>8</dd><dt>Checks</dt><dd>plus one re-search for weak fields</dd><dt>Time cap</dt><dd>300 s</dd></dl>
+      </div>
+    </div>
+    <p class="note">Bars are estimates from list prices, scaled to each level's own cap. Real spend comes from the traces.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">3 · The benchmark</span>
+    <h2>Same tasks, same inputs, one blind judge</h2>
+    <div class="bench-flow">
+      <div class="node"><h3>60 frozen tasks</h3><p>Written and locked Thursday, before either agent sees them. A separate 25-task set is used for tuning.</p></div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="agents">
+        <div class="node ours"><h3>Our agent</h3><p>Claude + Linkup, run from the CLI at low, medium and high.</p></div>
+        <div class="node theirs"><h3>Exa Agent</h3><p>Called through Exa's API with the identical query, schema and rows.</p></div>
+      </div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="node"><h3>Blind judge</h3><p>Answers relabeled A and B. Company tables scored field by field against known answers.</p></div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="node"><h3>Scoreboard</h3><p>Cost, accuracy, citations and latency, per category and per effort level.</p></div>
+    </div>
+
+    <h3 style="margin-top:8px">The task mix leans toward our strengths, and says so</h3>
+    <div class="legend"><span><i style="background:var(--ours)"></i>expected Linkup edge</span><span><i style="background:var(--neutral)"></i>open</span><span><i style="background:var(--theirs)"></i>expected Exa edge</span></div>
+    <div class="mix" role="list">
+      <div class="mix-row" role="listitem"><span>Company tables to fill in</span><div class="track"><div class="fill f-ours" style="width:100%"></div></div><span class="num">18</span></div>
+      <div class="mix-row" role="listitem"><span>Single-fact lookups</span><div class="track"><div class="fill f-ours" style="width:55.6%"></div></div><span class="num">10</span></div>
+      <div class="mix-row" role="listitem"><span>Recent news, last 30 days</span><div class="track"><div class="fill f-ours" style="width:55.6%"></div></div><span class="num">10</span></div>
+      <div class="mix-row" role="listitem"><span>Finance and niche sites</span><div class="track"><div class="fill f-ours" style="width:44.4%"></div></div><span class="num">8</span></div>
+      <div class="mix-row" role="listitem"><span>Multi-step questions</span><div class="track"><div class="fill f-open" style="width:33.3%"></div></div><span class="num">6</span></div>
+      <div class="mix-row" role="listitem"><span>Long lists to build</span><div class="track"><div class="fill f-theirs" style="width:27.8%"></div></div><span class="num">5</span></div>
+      <div class="mix-row" role="listitem"><span>Deep research at high effort</span><div class="track"><div class="fill f-theirs" style="width:16.7%"></div></div><span class="num">3</span></div>
+    </div>
+    <p class="note">46 of 60 tasks are in categories we expect to win. The write-up prints this split above the results and scores each category separately, so a reader can re-weight. Exa's tasks fit in about $7.65 of the remaining ~$9 credit: all 60 at low, 30 at medium, 6 at high.</p>
+
+    <h3 style="margin-top:8px">What the scoreboard leads with</h3>
+    <div class="metrics">
+      <div class="metric"><span class="rank">1st</span><b>Cost per correct answer</b><span>At low and medium, where Exa's flat price buys little.</span></div>
+      <div class="metric"><span class="rank">2nd</span><b>Field accuracy on tables</b><span>Wrong and blank counted separately. A blank beats a wrong guess.</span></div>
+      <div class="metric"><span class="rank">3rd</span><b>Citations that hold up</b><span>Share of cited fields where the page really says it. Exa's sources checked the same way.</span></div>
+      <div class="metric"><span class="rank">4th</span><b>Latency</b><span>Median and slow-tail time per task, Exa timed from start to finish.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">4 · Where we win and lose</span>
+    <h2>The bet: cheap, careful and cited beats deep and expensive on everyday work</h2>
+    <div class="wl">
+      <div class="col">
+        <div class="col-h"><span class="dot" style="background:var(--ours)"></span>Likely wins</div>
+        <div class="case ours"><b>Filling in company tables</b><span>Exa at low effort ran 3 searches for 20 rows. We give every row its own cheap Linkup search that returns structured fields, then check each one.</span></div>
+        <div class="case ours"><b>Cost per correct answer</b><span>Haiku costs a few tenths of a cent per run, so almost all of the $0.025 goes to searching.</span></div>
+        <div class="case ours"><b>Citations you can verify</b><span>Every field carries a quote we confirm on the page. Unsupported fields come back blank, not guessed.</span></div>
+        <div class="case ours"><b>Fresh facts</b><span>Linkup's news coverage and date filters. Its own published freshness test: 74% vs Exa 14%.</span></div>
+      </div>
+      <div class="col">
+        <div class="col-h"><span class="dot" style="background:var(--theirs)"></span>Likely losses</div>
+        <div class="case theirs"><b>Deep research at high effort</b><span>Exa high ran about 60 searches for $0.50. We concede this one openly and still include it.</span></div>
+        <div class="case theirs"><b>Long lists</b><span>"Find 50 companies that…" rewards wide recall, Exa's home turf.</span></div>
+        <div class="case theirs"><b>"Companies like X"</b><span>Exa's embedding search is built for similarity queries.</span></div>
+        <div class="case"><b>Toss-up: multi-step questions</b><span>Depends more on the model's reasoning than on either search index.</span></div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:8px">What keeps it fair</h3>
+    <div class="honest">
+      <div><b>Frozen first</b>Tasks locked Thursday, agent settings tagged Friday, before any test run.</div>
+      <div><b>Identical inputs</b>Exa gets the same query, schema and rows, word for word.</div>
+      <div><b>Blind grading</b>The judge never sees which agent wrote what. 30 answers also graded by hand.</div>
+      <div><b>Weighting disclosed</b>The task split is printed with the results, and losses are reported too.</div>
+    </div>
+  </section>
+
+  <footer>Prices: Exa Agent flat price per run at low, medium and high; Linkup per call ($0.005 standard search, $0.05 deep, $0.001 to $0.005 per fetch); Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5 list prices. Win and loss calls are expectations from Exa's and Linkup's published material and our early Exa trials, not benchmark results.</footer>
+</main>
