@@ -386,3 +386,28 @@ def test_dup_key_normalises():
     assert k1 == k2
     assert k1 != tools.dup_key("ceo anthropic", "deep", None, None, ["a.com", "b.com"], None)
     assert tools.is_near_duplicate(k1, {k1: "t"}) == "t" and tools.is_near_duplicate("z", {}) is None
+
+
+def _unions(schema) -> int:
+    """Union-typed parameters as the API counts them: type arrays or anyOf."""
+    n = 0
+    if isinstance(schema, dict):
+        if isinstance(schema.get("type"), list) or "anyOf" in schema:
+            n += 1
+        for v in schema.values():
+            n += _unions(v)
+    elif isinstance(schema, list):
+        for v in schema:
+            n += _unions(v)
+    return n
+
+
+def test_strict_tools_stay_under_the_union_limit():
+    from lagent.cli import load_tasks, params_for_task
+    for t in load_tasks("A") + load_tasks("probe2"):
+        defs = tools.tool_list(params_for_task(t, "low"))
+        assert sum(_unions(d["input_schema"]) for d in defs if d.get("strict")) <= tools.MAX_STRICT_UNIONS
+    many = RunParams("q", Effort.LOW, {"type": "object", "properties": {f"f{i}": {"type": "string"} for i in range(20)}})
+    sub_tool = tools.submit_tool(many)
+    assert sub_tool["strict"] is False
+    assert sum(_unions(d["input_schema"]) for d in tools.tool_list(many) if d.get("strict")) <= tools.MAX_STRICT_UNIONS

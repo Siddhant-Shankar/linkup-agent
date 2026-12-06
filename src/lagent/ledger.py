@@ -67,10 +67,14 @@ class Ledger:
                 or self.elapsed() >= 0.8 * t.time_s)
 
     def must_stop(self) -> bool:
-        """The next main turn is the last: turn cap, 85% of the clock, or $ left at the reserve."""
+        """The next main turn is the last: turn cap, 85% of the clock, or $ too low for another normal turn.
+
+        A normal turn is admitted only if it leaves the reserve untouched (admit_llm), so it needs about
+        2x the reserve. Below that, the next turn must be the final submit turn, which may spend the reserve.
+        """
         return (self.turns >= self.tier.max_turns - 1
                 or self.elapsed() >= 0.85 * self.tier.time_s
-                or self.usd_left() <= self.reserve)
+                or self.usd_left() < 2 * self.reserve)
 
     def _refuse(self, call: str, reason: str) -> str:
         self.refusals.append(reason)

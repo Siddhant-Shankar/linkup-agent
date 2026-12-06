@@ -24,7 +24,11 @@ from .types import FieldAnswer, FieldType, Hit, RunParams, Submission
 # ---------------------------------------------------------------- tool definitions
 
 _NULLABLE_STR = {"type": ["string", "null"]}
-_NULLABLE_STR_LIST = {"type": ["array", "null"], "items": {"type": "string"}}
+_STR_LIST = {"type": "array", "items": {"type": "string"}}
+# Strict tool schemas allow at most 16 union-typed (nullable) parameters per request, across all tools.
+# So only answer values are nullable; every other optional input is a plain string or list where
+# "" or [] means "none". parse_submission and the search path treat empty values as unset.
+MAX_STRICT_UNIONS = 16
 
 SEARCH: dict = {
     "name": "search",
@@ -37,10 +41,12 @@ SEARCH: dict = {
         "properties": {
             "query": {"type": "string"},
             "depth": {"type": "string", "enum": ["standard", "deep"]},
-            "from_date": {**_NULLABLE_STR, "description": "YYYY-MM-DD; only results published on or after this date"},
-            "to_date": {**_NULLABLE_STR, "description": "YYYY-MM-DD; only results published on or before this date"},
-            "include_domains": dict(_NULLABLE_STR_LIST),
-            "exclude_domains": dict(_NULLABLE_STR_LIST),
+            "from_date": {"type": "string",
+                          "description": "YYYY-MM-DD: only results published on or after this date. \"\" for none"},
+            "to_date": {"type": "string",
+                        "description": "YYYY-MM-DD: only results published on or before this date. \"\" for none"},
+            "include_domains": {**_STR_LIST, "description": "only these domains; [] for any"},
+            "exclude_domains": {**_STR_LIST, "description": "never these domains; [] for none"},
         },
         "required": ["query", "depth", "from_date", "to_date", "include_domains", "exclude_domains"],
         "additionalProperties": False,
@@ -99,9 +105,10 @@ def submit_tool(params: RunParams) -> dict:
             "properties": {
                 "value": value_schema(props.get(f)),
                 "field_type": {"type": "string", "enum": ["sourced", "estimate", "not_found"]},
-                "url": dict(_NULLABLE_STR),
-                "quote": dict(_NULLABLE_STR),
-                "reason": dict(_NULLABLE_STR),
+                "url": {"type": "string", "description": "\"\" when not_found"},
+                "quote": {"type": "string", "description": "verbatim from the page; \"\" when not_found"},
+                "reason": {"type": "string",
+                           "description": "why not_found, or the basis of an estimate; \"\" otherwise"},
             },
             "required": ["value", "field_type", "url", "quote", "reason"],
             "additionalProperties": False,
@@ -110,13 +117,14 @@ def submit_tool(params: RunParams) -> dict:
         "name": "submit_answer",
         "description": ("Ends the run. Every field gets a value with a url and a verbatim quote, or "
                         "field_type not_found with a reason."),
-        "strict": True,
+        # One nullable value per field; past the strict-mode limit, fall back to a non-strict tool.
+        "strict": len(answers) <= MAX_STRICT_UNIONS,
         "input_schema": {
             "type": "object",
             "properties": {
                 "answers": {"type": "object", "properties": answers, "required": list(answers),
                             "additionalProperties": False},
-                "note": dict(_NULLABLE_STR),
+                "note": {"type": "string", "description": "anything the caller should know; \"\" for none"},
             },
             "required": ["answers", "note"],
             "additionalProperties": False,

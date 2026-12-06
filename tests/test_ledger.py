@@ -244,12 +244,15 @@ def test_must_stop_time():
     assert led.must_stop() is True
 
 
-def test_must_stop_dollars_at_reserve():
-    led, _, _ = make()  # reserve 0.001
-    led.charge_llm(D("0.0239"))  # left 0.0011
+def test_must_stop_when_another_normal_turn_would_touch_the_reserve():
+    led, _, _ = make()  # reserve 0.001: a normal turn needs about 2x reserve left
+    led.charge_llm(D("0.023"))  # left 0.0020
     assert led.must_stop() is False
-    led.charge_llm(D("0.0001"))  # left 0.0010 == reserve
+    assert led.admit_llm(led.reserve) is True
+    led.charge_llm(D("0.0001"))  # left 0.0019 < 0.002
     assert led.must_stop() is True
+    assert led.admit_llm(led.reserve) is False           # a normal turn would be refused...
+    assert led.admit_llm(led.reserve, final=True) is True  # ...but the final turn fits
 
 
 def test_must_stop_uses_raised_reserve():

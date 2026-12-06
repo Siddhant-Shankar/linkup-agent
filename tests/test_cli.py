@@ -13,15 +13,21 @@ def canned(trace_id="r_1_abc123", status="completed"):
         "output": {
             "text": "ceo: Dario Amodei\nNote: premise is odd",
             "structured": {"ceo": "Dario Amodei", "hq_city": None},
-            "grounding": [
-                {"field": "ceo", "url": "https://www.anthropic.com/company", "quote": "Dario Amodei is the CEO",
-                 "field_type": "sourced", "citation_status": "verified", "reason": None},
-                {"field": "hq_city", "url": None, "quote": None, "field_type": "not_found",
-                 "citation_status": "not_checked", "reason": "no page states it"},
-            ]},
-        "costDollars": {"total": 0.0123, "llm": 0.0023, "linkup": 0.01, "cap": 0.025},
-        "usage": {"searches": 2, "deep_searches": 0, "fetches": 0, "turns": 2},
-        "timing": {"ms": 9800}, "trace_id": trace_id,
+            "grounding": [{"field": "ceo", "citations": [{"url": "https://www.anthropic.com/company"}],
+                           "confidence": "high"}]},
+        "citations": {
+            "ceo": {"value": "Dario Amodei", "url": "https://www.anthropic.com/company", "title": None,
+                    "quote": "Dario Amodei is the CEO", "field_type": "sourced",
+                    "citation_status": "verified", "reason": None},
+            "hq_city": {"value": None, "url": None, "title": None, "quote": None,
+                        "field_type": "not_found", "citation_status": "not_checked",
+                        "reason": "no page states it"},
+        },
+        "costDollars": {"total": 0.0123, "agentCompute": 0.0023, "search": 0.01, "emails": 0.0,
+                        "phoneNumbers": 0.0},
+        "usage": {"agentComputeUnits": 100, "searches": 2, "emails": 0, "phoneNumbers": 0},
+        "budget": {"capDollars": 0.025, "fetches": 0, "deepSearches": 0, "turns": 2},
+        "timing": {"ms": 9800}, "traceId": trace_id,
     }
 
 

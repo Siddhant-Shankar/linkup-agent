@@ -54,13 +54,13 @@ def _short(text: str, n: int) -> str:
 
 def format_result(result: dict) -> str:
     out = result.get("output") or {}
-    structured = out.get("structured") or {}
-    lines = [f"run {result.get('id')}  status {result.get('status')}"]
-    rows = out.get("grounding") or []
+    cites = result.get("citations") or {}
+    lines = [f"run {result.get('id')}  status {result.get('status')}  stop {result.get('stopReason')}"]
+    rows = [{"field": f, **c} for f, c in cites.items()]
     width = max([len(r["field"]) for r in rows] + [8])
     pad = " " * (2 + width + 2)
     for r in rows:
-        value = structured.get(r["field"])
+        value = r.get("value")
         shown = "null" if value is None else str(value)
         ftype = r.get("field_type")
         if ftype == "not_found":
@@ -77,21 +77,26 @@ def format_result(result: dict) -> str:
             lines.append("  note: " + tl[len("Note:"):].strip())
     c = result.get("costDollars") or {}
     u = result.get("usage") or {}
+    b = result.get("budget") or {}
     secs = (result.get("timing") or {}).get("ms", 0) / 1000
-    lines.append(f"cost ${c.get('total', 0):.4f} of ${c.get('cap', 0):g} cap "
-                 f"(llm ${c.get('llm', 0):.4f}, linkup ${c.get('linkup', 0):.4f}) | "
-                 f"searches {u.get('searches', 0)}, fetches {u.get('fetches', 0)}, "
-                 f"turns {u.get('turns', 0)} | {secs:.1f} s")
-    lines.append(f"trace traces/{result.get('trace_id')}.jsonl")
+    lines.append(f"cost ${c.get('total', 0):.4f} of ${b.get('capDollars', 0):g} cap "
+                 f"(llm ${c.get('agentCompute', 0):.4f}, linkup ${c.get('search', 0):.4f}) | "
+                 f"searches {u.get('searches', 0)}, fetches {b.get('fetches', 0)}, "
+                 f"turns {b.get('turns', 0)} | {secs:.1f} s")
+    lines.append(f"trace traces/{result.get('traceId')}.jsonl")
     return "\n".join(lines)
 
 
-async def run_one(params: RunParams, out_dir: Path) -> dict:
+async def run_one(params: RunParams, out_dir: Path, cap: str | None = None) -> dict:
+    from decimal import Decimal
+
     from . import agent
     from .recorder import JsonlRecorder
 
     with JsonlRecorder(out_dir) as rec:
-        return await agent.run(params, on_event=rec)
+        if cap is None:
+            return await agent.run(params, on_event=rec)
+        return await agent.run(params, on_event=rec, cap=Decimal(cap))
 
 
 def _load_env() -> None:
@@ -182,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     def common(p, effort_default):
         p.add_argument("--effort", choices=efforts, default=effort_default)
         p.add_argument("--out-dir", default=str(ROOT / "traces"), help="where traces are written")
+        p.add_argument("--cap", help="lower $ cap for this run (testing); never above the tier's")
 
     p = sub.add_parser("run", help="run one query")
     p.add_argument("query", nargs="?")
@@ -216,13 +222,13 @@ def main(argv: list[str] | None = None) -> int:
             fields = [f.strip() for f in (a.fields or "").split(",") if f.strip()]
             params = RunParams(a.query, Effort(a.effort or "low"),
                                schema_from_fields(fields) if fields else None)
-        return _finish(asyncio.run(run_one(params, Path(a.out_dir))), a.json)
+        return _finish(asyncio.run(run_one(params, Path(a.out_dir), a.cap)), a.json)
     if a.cmd == "task":
         try:
             task = load_task(a.set, a.id)
         except KeyError as exc:
             ap.error(str(exc.args[0]))
-        return _finish(asyncio.run(run_one(params_for_task(task, a.effort), Path(a.out_dir))), a.json)
+        return _finish(asyncio.run(run_one(params_for_task(task, a.effort), Path(a.out_dir), a.cap)), a.json)
     if a.cmd == "batch":
         tasks = load_tasks(a.set)
         if a.ids:

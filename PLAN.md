@@ -44,7 +44,9 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29 (all right; $0.012, $0.012, $0.016)
 - Build split (CLAUDE.md section 6, from 2026-12-06): Opus wrote verify, reader.trim, context, prompts, agent; the builder subagent (Sonnet) wrote gate, tools, cli and the ledger tests, each reviewed before commit. `.claude/builder.md` is not under `.claude/agents/`, so it isn't registered as an agent type; builders run as general-purpose on Sonnet with its instructions in the brief.
 - [x] M2: citation verifier and calibration types; 10 of 10 unanswerable and false-premise tasks come back not_found, no invented value ($0.144 for 10, median 17 s; results/m2_unanswerable_low.jsonl)
-- [ ] M3: outputSchema + per-field citations in Exa's response shape
+- [ ] Offline tests for agent.py (scripted fake Claude and Linkup). **Blocked:** the builder subagent was stopped by Anthropic's safeguards (`reasoning_extraction`, request `req_011Chk6NhRFUKttqnAsuiw4C`), the third such stop. Not written by hand, per the safeguard notice; it left no files. The loop is covered by the live M1/M2 runs for now. Needs Sidhant's call on how to brief it again.
+- [x] M3: Exa's response shape (from its OpenAPI spec) plus our citations map; all 30 Set A schemas validate; `lagent run --request examples/request_datadog.json` right on all 3 fields for $0.006. Found live: strict tools allow only 16 nullable parameters per request, so only answer values are nullable now
+- [ ] M4: budget guard, three tiers, caching
 - [ ] Medium and high effort tiers
 - [ ] Batched table filling (target: 20 rows for $0.05 or less)
 - [ ] Postgres storage per decision 24

@@ -40,6 +40,7 @@ class LoopState:
     repaired: bool = False
     wrapped: bool = False                # WRAP_UP already sent
     final: bool = False                  # FINAL_TURN sent: every tool but submit_answer is refused
+    stop_cause: str | None = None        # Exa stopReason for the limit that forced the final turn
 
 
 @dataclass

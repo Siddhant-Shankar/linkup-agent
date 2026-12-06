@@ -91,8 +91,8 @@ Then stop and show Sidhant the three answers and one trace.
 **Done when:** `uv run pytest tests/test_verify.py` passes. Then run the 10 unanswerable and false-premise tasks in `02-probes/probe2_tasks.jsonl`. All 10 must come back `not_found` or "premise is wrong", with no invented value (probe 2 got 10 of 10, so this must not regress).
 
 ### M3. Exa-shaped request and response (about 45 min)
-- [ ] `run()` accepts `{query, effort, outputSchema?, input: {data?}}` and returns `{output: {text, structured, grounding}, costDollars, usage, trace_id, timing}`. Field names come from Exa Agent's docs (decision 7). Check the docs; don't guess.
-- [ ] `output.structured` validates against `outputSchema` with `jsonschema`. Citations go in `grounding` (field path to url, quote, field_type).
+- [x] `run()` accepts `{query, effort, outputSchema?, input: {data?}}` and returns `{output: {text, structured, grounding}, costDollars, usage, trace_id, timing}`. Field names come from Exa Agent's docs (decision 7). Check the docs; don't guess. (Checked against Exa's OpenAPI spec `AgentRun`, 2026-12-06: `object`, `status`, `stopReason`, `createdAt`, `completedAt`, `request`, `error`, `output.grounding[{field, citations[{url, title}], confidence}]`, `usage.{agentComputeUnits, searches, emails, phoneNumbers}`, `costDollars.{total, agentCompute, search, emails, phoneNumbers}`. Our extras sit beside them: `citations`, `traceId`, `timing`, `budget`, `validation`.)
+- [x] `output.structured` validates against `outputSchema` with `jsonschema`. Exa's grounding has no quote, so quote, field_type and the citation check go in a top-level `citations` map (decision 13).
 
 **Done when:** a test validates `output.structured` against the schema for all 30 sample tasks' schemas, using recorded or mocked answers. `lagent run --request req.json` works on a hand-written Exa-style request.
 

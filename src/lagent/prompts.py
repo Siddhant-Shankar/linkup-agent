@@ -41,7 +41,7 @@ contain the value's numbers, turns the field into null.
   - "estimate": only when the task asks for an approximate figure ("approximately", "about") or the figure \
 is never published. Put the basis (who estimated it, from what) in reason, and cite the url and quote you \
 based it on.
-  - "not_found": value null, url null, quote null, and reason says what you searched and why it is not \
+  - "not_found": value null, url "", quote "", and reason says what you searched and why it is not \
 answerable. Use it when sources do not state the fact, when sources conflict and none is authoritative, or \
 when the question rests on a false premise (then reason says "premise is wrong:" and why).
 - An honest not_found is better than a confident answer the sources do not support. Never answer a nearby \

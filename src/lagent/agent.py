@@ -7,7 +7,8 @@ seed search -> turns of parallel search/fetch -> submit_answer -> gate push-back
 from __future__ import annotations
 
 import time
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import anthropic
 
@@ -56,10 +57,9 @@ async def loop(ctx: RunContext) -> Submission:
                                       tools=tool_defs, messages=msgs, max_tokens=tier.max_tokens,
                                       purpose="loop", main=True, final=st.final)
         except BudgetRefused:
+            st.stop_cause = "budget_reached"
             return Submission.all_null(fields, "budget used up before an answer was submitted")
-        except anthropic.APIError as e:
-            ctx.tracer.emit("budget", call="llm", cap_hit="api_error", error=repr(e)[:500])
-            return Submission.all_null(fields, f"model call failed: {type(e).__name__}")
+        # anthropic.APIError propagates: run() reports the run as failed, with the error.
         msgs.append({"role": "assistant", "content": resp.content})
 
         if resp.stop_reason in ("max_tokens", "refusal"):
@@ -110,6 +110,12 @@ def _after_tools(ctx: RunContext) -> None:
         return
     if ledger.must_stop():
         st.final = True
+        if ledger.usd_left() <= ledger.reserve:
+            st.stop_cause = "budget_reached"
+        elif ledger.elapsed() >= 0.85 * ledger.tier.time_s:
+            st.stop_cause = "time_limit_reached"
+        else:
+            st.stop_cause = "iteration_limit_reached"
         st.messages.append({"role": "system", "content": prompts.FINAL_TURN})
         ctx.tracer.emit("budget", call="loop", cap_hit="final_turn", spent_usd=ledger.spent, left=ledger.left())
     elif ledger.near_limit() and not st.wrapped:
@@ -124,12 +130,14 @@ async def answer_question(ctx: RunContext) -> Submission:
 
 
 async def run(params: RunParams | dict, on_event=None, *, anthropic_client=None,
-              linkup: LinkupClient | None = None, today: date | None = None) -> dict:
+              linkup: LinkupClient | None = None, today: date | None = None,
+              cap: Decimal | None = None) -> dict:
+    """cap overrides the tier's $ cap (tests and the forced-cap check); never above the tier's own."""
     if isinstance(params, dict):
         params = RunParams.from_request(params)
     tier = tier_for(params.effort)
     tracer = Tracer(new_run_id(), on_event, keep=True)
-    ledger = Ledger(tier, tracer=tracer)
+    ledger = Ledger(tier, cap=min(Decimal(cap), tier.cap_usd) if cap is not None else None, tracer=tracer)
     own_linkup = linkup is None
     linkup = linkup or LinkupClient()
     ctx = RunContext(params=params, tier=tier, ledger=ledger, store=PageStore(), tracer=tracer,
@@ -138,30 +146,30 @@ async def run(params: RunParams | dict, on_event=None, *, anthropic_client=None,
     tracer.emit("run_start", query=params.query, effort=params.effort, fields=params.fields,
                 model=tier.model, cap_usd=ledger.cap, output_schema=params.output_schema,
                 input_rows=len(params.input_data or []), today=ctx.today.isoformat())
+    created_at = datetime.now(UTC)
     t0 = time.perf_counter()
-    status = "completed"
+    status, error = "completed", None
     try:
-        if params.input_data:
-            # Tables (milestone 5) are not built yet: the rows are passed to the loop as context.
-            pass
+        # Tables (input.data, milestone 5) are not built yet: the rows reach the loop as context
+        # in the first message.
         sub = await answer_question(ctx)
     except Exception as e:  # a run never crashes the caller; the failure is traced
         status = "failed"
-        tracer.emit("run_end", status=status, error=repr(e)[:1000], total_usd=ledger.spent)
+        kind = "INVALID_REQUEST" if isinstance(e, anthropic.BadRequestError) else "SERVER_ERROR"
+        error = {"type": kind, "code": kind, "message": f"{type(e).__name__}: {e}"[:500]}
         sub = Submission.all_null(params.fields, f"run failed: {type(e).__name__}")
-        result = build_result(sub, ctx, status=status, ms=int((time.perf_counter() - t0) * 1000))
+    finally:
         if own_linkup:
             await linkup.aclose()
-        return result
     ms = int((time.perf_counter() - t0) * 1000)
-    tracer.emit("run_end", status=status, total_usd=ledger.spent, llm_usd=ledger.llm_usd,
-                linkup_usd=ledger.linkup_usd, ms=ms, searches=ledger.searches, fetches=ledger.fetches,
-                turns=ledger.turns,
+    stop_reason = "error" if status == "failed" else (ctx.state.stop_cause or "schema_satisfied")
+    tracer.emit("run_end", status=status, stop_reason=stop_reason, error=error, total_usd=ledger.spent,
+                llm_usd=ledger.llm_usd, linkup_usd=ledger.linkup_usd, ms=ms, searches=ledger.searches,
+                fetches=ledger.fetches, turns=ledger.turns,
                 answers={k: {"value": a.value, "field_type": a.field_type, "citation_status": a.citation_status}
                          for k, a in sub.answers.items()})
-    if own_linkup:
-        await linkup.aclose()
-    return build_result(sub, ctx, status=status, ms=ms)
+    return build_result(sub, ctx, status=status, ms=ms, created_at=created_at,
+                        completed_at=datetime.now(UTC), stop_reason=stop_reason, error=error)
 
 
 __all__ = ["run", "answer_question", "loop", "FieldAnswer"]
