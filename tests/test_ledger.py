@@ -1,9 +1,11 @@
 """Ledger budget rules (decision 27, T8) and the cost functions in config."""
+import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
-from lagent.config import claude_cost, linkup_cost, table_cap, tier_for
+from lagent.config import claude_cost, linkup_cost, row_tier, table_cap, tier_for
 from lagent.ledger import Ledger
 from lagent.trace import Tracer
 
@@ -256,7 +258,7 @@ def test_must_stop_when_another_normal_turn_would_touch_the_reserve():
     led.charge_llm(D("0.023"))  # left 0.0020
     assert led.must_stop() is False
     assert led.admit_llm(led.reserve) is True
-    led.charge_llm(D("0.0001"))  # left 0.0019 < 0.002
+    led.charge_llm(D("0.0001"), held=led.reserve)  # left 0.0019 < 0.002
     assert led.must_stop() is True
     assert led.admit_llm(led.reserve) is False           # a normal turn would be refused...
     assert led.admit_llm(led.reserve, final=True) is True  # ...but the final turn fits
@@ -354,3 +356,190 @@ def test_table_cap():
     assert table_cap("low") == D("0.05")
     assert table_cap("medium") == D("0.20")
     assert table_cap("high") == D("1.00")
+
+
+# ---- held estimates ----
+def test_held_estimate_counts_against_second_admission():
+    led, _, _ = make()  # limit 0.024
+    assert led.admit_llm(D("0.015")) is True
+    assert led.held == D("0.015")
+    assert led.committed() == D("0.015")
+    assert led.admit_llm(D("0.010")) is False
+    assert led.held == D("0.015")
+    assert led.spent == D(0)
+
+
+def test_charge_llm_with_held_releases_it():
+    led, _, _ = make()
+    led.admit_llm(D("0.015"))
+    led.charge_llm(D("0.012"), held=D("0.015"))
+    assert led.held == D(0)
+    assert led.spent == D("0.012") and led.llm_usd == D("0.012")
+
+
+def test_release_llm_releases_hold():
+    led, _, _ = make()
+    led.admit_llm(D("0.015"))
+    led.release_llm(D("0.015"))
+    assert led.held == D(0) and led.spent == D(0)
+    assert led.admit_llm(D("0.024")) is True
+
+
+def test_usd_left_and_left_include_held():
+    led, _, _ = make()
+    led.admit_llm(D("0.010"))
+    assert led.usd_left() == D("0.015")
+    assert led.left()["usd"] == D("0.0150")
+
+
+def test_near_limit_counts_held():
+    led, _, _ = make()
+    led.admit_llm(D("0.020"))
+    assert led.near_limit() is True
+
+
+def test_linkup_refused_while_held_fills_cap():
+    led, _, tr = make()
+    assert led.admit_llm(D("0.021")) is True
+    assert led.admit_linkup("search") == "usd"  # 0.021 + 0.005 > 0.024
+    assert led.linkup_usd == D(0) and led.searches == 0
+    assert budget_events(tr)[-1]["cap_hit"] == "usd"
+
+
+class _Usage(SimpleNamespace):
+    pass
+
+
+def _llm(create):
+    from lagent.llm import LLM
+    led, _, tr = make("medium")
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    return LLM(led, tr, client=client), led
+
+
+def test_llm_turn_releases_hold_when_client_raises():
+    async def boom(**kw):
+        raise RuntimeError("api down")
+
+    llm, led = _llm(boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(llm.turn(model="claude-haiku-5-5", effort="low", messages=[], max_tokens=10))
+    assert led.held == D(0) and led.spent == D(0)
+
+
+def test_llm_turn_success_leaves_no_hold():
+    async def ok(**kw):
+        return SimpleNamespace(
+            content=[], stop_reason="end_turn", stop_details=None,
+            usage=SimpleNamespace(input_tokens=1000, output_tokens=100,
+                                  cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+    llm, led = _llm(ok)
+    asyncio.run(llm.turn(model="claude-haiku-5-5", effort="low", messages=[], max_tokens=10, main=True))
+    assert led.held == D(0)
+    assert led.llm_usd > 0 and led.spent == led.llm_usd
+
+
+# ---- child ledgers ----
+def make_table(effort="medium"):
+    clock = Clock()
+    tracer = Tracer("t", keep=True)
+    parent = Ledger(tier_for(effort), cap=table_cap(effort), tracer=tracer, clock=clock)
+    return parent, clock, tracer
+
+
+def test_child_has_own_count_caps():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("low"))
+    assert child.admit_linkup("search") is None
+    assert child.admit_linkup("search") == "search_count"  # row tier allows 1; parent (medium) would allow
+    assert parent.searches == 1 and child.searches == 1
+    assert parent.admit_linkup("search") is None
+
+
+def test_child_dollars_land_in_child_and_parent():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("low"))
+    child.admit_linkup("search")
+    child.charge_llm(D("0.01"))
+    assert child.linkup_usd == D("0.005") and child.llm_usd == D("0.01")
+    assert child.own_spent == D("0.015")
+    assert parent.linkup_usd == D("0.005") and parent.llm_usd == D("0.01")
+    parent.admit_linkup("fetch")
+    assert child.own_spent == D("0.015")
+    assert parent.spent == D("0.016") == child.spent
+    assert parent.turns == 0
+
+
+def test_child_main_charge_sets_child_reserve_only():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("low"))
+    child.charge_llm(D("0.01"), main=True)
+    assert child.reserve == D("0.015")
+    assert parent.reserve == parent.tier.reserve_usd
+
+
+def test_child_refund_flows_to_both():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("medium"))
+    child.admit_linkup("fetch", render_js=True)
+    assert (parent.fetches, child.fetches) == (1, 1)
+    child.refund_linkup("fetch", render_js=True)
+    assert (parent.fetches, child.fetches) == (0, 0)
+    assert parent.linkup_usd == D(0) and child.linkup_usd == D(0)
+
+
+def test_child_held_goes_to_parent():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("low"))
+    assert child.admit_llm(D("0.01")) is True
+    assert parent.held == D("0.01") and child.held == D("0.01")
+    child.charge_llm(D("0.008"), held=D("0.01"))
+    assert parent.held == D(0) and parent.spent == D("0.008")
+
+
+def test_two_children_cannot_commit_past_parent_cap():
+    parent = Ledger(tier_for("low"), cap=D("0.05"), tracer=Tracer("t", keep=True), clock=Clock())
+    a = parent.child(row_tier("low"))
+    b = parent.child(row_tier("low"))
+    limit = D("0.05") - a.reserve
+    assert a.admit_llm(limit - D("0.001")) is True   # A holds almost everything
+    assert b.admit_llm(D("0.002")) is False
+    assert b.admit_linkup("search") == "usd"
+    assert parent.committed() <= parent.cap
+
+
+def test_child_refused_when_sibling_used_the_money():
+    parent = Ledger(tier_for("low"), cap=D("0.02"), tracer=Tracer("t", keep=True), clock=Clock())
+    a = parent.child(row_tier("low"))
+    b = parent.child(row_tier("low"))
+    a.charge_llm(D("0.018"))
+    assert b.admit_linkup("search") == "usd"
+    assert b.usd_left() == D("0.002")
+
+
+def test_parent_clock_makes_child_refuse():
+    parent, clock, _ = make_table("low")  # parent 30 s -> 25.5 s
+    child = parent.child(row_tier("medium"))  # own clock 60 s
+    assert child.admit_linkup("search") is None
+    assert child.must_stop() is False
+    clock.advance(25.6)
+    assert child.admit_linkup("search") == "time"
+    assert child.must_stop() is True
+
+
+def test_child_left_usd_matches_parent():
+    parent, _, _ = make_table()
+    child = parent.child(row_tier("low"))
+    child.admit_linkup("search")
+    child.admit_llm(D("0.01"))
+    assert child.left()["usd"] == parent.left()["usd"]
+    assert child.usd_left() == parent.usd_left()
+
+
+def test_child_uses_parent_tracer_by_default():
+    parent, _, tr = make_table()
+    child = parent.child(row_tier("low"))
+    child.admit_linkup("search")
+    child.admit_linkup("search")
+    assert [e["cap_hit"] for e in budget_events(tr)] == ["search_count"]

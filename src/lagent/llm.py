@@ -45,7 +45,11 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
         t0 = time.perf_counter()
-        resp = await self.client.messages.create(**kwargs)
+        try:
+            resp = await self.client.messages.create(**kwargs)
+        except BaseException:
+            self.ledger.release_llm(est)
+            raise
         ms = int((time.perf_counter() - t0) * 1000)
         u = resp.usage
         cache_read = u.cache_read_input_tokens or 0
@@ -54,7 +58,7 @@ class LLM:
         # The next turn re-reads this whole prompt from cache, adds new tool results, writes similar output.
         next_est = claude_cost(model, NEW_INPUT_TOKENS, u.output_tokens,
                                cache_read=u.input_tokens + cache_read + cache_write)
-        self.ledger.charge_llm(cost, main=main, next_estimate=next_est)
+        self.ledger.charge_llm(cost, main=main, next_estimate=next_est, held=est)
         self.tracer.emit(
             "llm_call", purpose=purpose, model=model, effort=effort, turn=self.ledger.turns if main else None,
             input_tokens=u.input_tokens, output_tokens=u.output_tokens,

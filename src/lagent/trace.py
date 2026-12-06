@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 KINDS = frozenset(
-    {"run_start", "llm_call", "tool_call", "budget", "trim", "reader", "gate", "verify", "run_end"}
+    {"run_start", "llm_call", "tool_call", "budget", "trim", "reader", "gate", "verify", "table", "run_end"}
 )
 _RESERVED = ("run_id", "seq", "kind", "ts", "row_index")
 

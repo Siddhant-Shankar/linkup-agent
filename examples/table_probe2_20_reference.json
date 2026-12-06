@@ -1,0 +1,26 @@
+{
+  "_about": "Accepted answers for examples/table_probe2_20.json (M5 done-when). From probe 2's per-row run (2026-12-05: 20 of 20 rows right, disagreements with Exa researched, 02-probes/README.md). Where probe 2 found a real dispute (Hugging Face and Celonis HQ, Contentsquare and ElevenLabs dual HQs, Qonto founded 2016 vs launched 2017, Doctolib's Levallois-Perret seat vs Paris) either value is accepted. Co-CEOs need both surnames.",
+  "as_of": "2026-12-06",
+  "rows": {
+    "Mistral AI": {"ceo": ["Mensch"], "hq_city": ["Paris"], "founded_year": [2023]},
+    "Hugging Face": {"ceo": ["Delangue"], "hq_city": ["New York", "Brooklyn", "Paris"], "founded_year": [2016]},
+    "DeepL": {"ceo": ["Kutylowski"], "hq_city": ["Cologne", "Köln"], "founded_year": [2017]},
+    "Aleph Alpha": {"ceo": ["Scheer"], "hq_city": ["Heidelberg"], "founded_year": [2019]},
+    "Synthesia": {"ceo": ["Riparbelli"], "hq_city": ["London"], "founded_year": [2017]},
+    "ElevenLabs": {"ceo": ["Staniszewski"], "hq_city": ["London", "New York"], "founded_year": [2022]},
+    "Photoroom": {"ceo": ["Rouif"], "hq_city": ["Paris"], "founded_year": [2019]},
+    "Pigment": {"ceo": ["Crespo"], "hq_city": ["Paris"], "founded_year": [2019]},
+    "Qonto": {"ceo": ["Prot"], "hq_city": ["Paris"], "founded_year": [2016, 2017]},
+    "Alan (French health insurer)": {"ceo": ["Samuelian"], "hq_city": ["Paris"], "founded_year": [2016]},
+    "Doctolib": {"ceo": ["Niox-Chateau"], "hq_city": ["Levallois-Perret", "Paris"], "founded_year": [2013]},
+    "Contentsquare": {"ceo": ["Cherki"], "hq_city": ["Paris", "New York"], "founded_year": [2012]},
+    "Celonis": {"ceo": ["Rinke+Nominacher"], "hq_city": ["Munich", "München", "New York"], "founded_year": [2011]},
+    "Personio": {"ceo": ["Renner"], "hq_city": ["Munich", "München"], "founded_year": [2015]},
+    "N26": {"ceo": ["Dargan"], "hq_city": ["Berlin"], "founded_year": [2013]},
+    "Klarna": {"ceo": ["Siemiatkowski"], "hq_city": ["Stockholm"], "founded_year": [2005]},
+    "Revolut": {"ceo": ["Storonsky"], "hq_city": ["London"], "founded_year": [2015]},
+    "Wise (formerly TransferWise)": {"ceo": ["Käärmann", "Kaarmann"], "hq_city": ["London"], "founded_year": [2011]},
+    "Helsing": {"ceo": ["Reil+Scherf"], "hq_city": ["Munich", "München"], "founded_year": [2021]},
+    "Black Forest Labs": {"ceo": ["Rombach"], "hq_city": ["Freiburg"], "founded_year": [2024]}
+  }
+}

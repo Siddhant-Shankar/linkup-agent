@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 
 from jsonschema.validators import validator_for
 
-from .types import FieldAnswer, FieldType, Submission
+from .config import EXA_PRICE
+from .types import FieldAnswer, FieldType, Submission, table_spec
 
 
 def _iso(dt: datetime) -> str:
@@ -94,11 +95,67 @@ def _sum(events: list[dict] | None, key: str) -> int:
     return sum(int(e.get(key) or 0) for e in (events or []) if e.get("kind") == "llm_call")
 
 
-def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: datetime,
-                 completed_at: datetime, stop_reason: str, error: dict | None = None) -> dict:
-    params, ledger, tracer = ctx.params, ctx.ledger, ctx.tracer
-    schema = params.output_schema
-    fields = params.fields
+def _grounding_entry(ctx, field: str, a: FieldAnswer) -> dict:
+    cite = {"url": a.url}
+    title = _title_for(ctx, a.url)
+    if title:
+        cite["title"] = title
+    return {"field": field, "citations": [cite] if a.url else [], "confidence": _confidence(a)}
+
+
+def _citation_entry(ctx, a: FieldAnswer) -> dict:
+    return {"value": a.value, "url": a.url, "title": _title_for(ctx, a.url), "quote": a.quote,
+            "field_type": a.field_type.value, "citation_status": a.citation_status.value,
+            "reason": a.reason}
+
+
+def _build_table(sub: Submission, ctx, spec) -> dict:
+    """Table result: one object per input row, one cited cell per row and answer column."""
+    item_props = spec.item_schema.get("properties") or {}
+    structured_rows, grounding, citations, lines = [], [], {}, []
+    cells = filled = verified = 0
+    for i, row in enumerate(spec.rows):
+        out_row, parts = {}, []
+        cell_values = {}
+        for col in item_props:
+            if col in spec.key_columns:
+                out_row[col] = row.get(col)
+                continue
+            path = spec.path(i, col)
+            a = sub.answers.get(path) or FieldAnswer(field=path)
+            value = coerce_value(a.value, item_props.get(col))
+            out_row[col] = value
+            cell_values[col] = (a, value)
+            citations[path] = _citation_entry(ctx, a)
+        for col in spec.answer_columns:
+            if col not in cell_values:
+                continue
+            a, value = cell_values[col]
+            cells += 1
+            if value is None:
+                parts.append(f"{col}=not found ({a.reason})")
+                continue
+            filled += 1
+            verified += a.citation_status.value == "verified"
+            grounding.append(_grounding_entry(ctx, spec.path(i, col), a))
+            parts.append(f"{col}={value}")
+        structured_rows.append(out_row)
+        lines.append(f"{spec.label(i)}: {'; '.join(parts)}")
+    if sub.note:
+        lines.append(f"Note: {sub.note}")
+    effort = ctx.params.effort
+    table = {"rows": len(spec.rows), "cells": cells, "filled": filled, "verified": verified,
+             "exaPriceDollars": float(EXA_PRICE[effort]), "capDollars": float(ctx.ledger.cap)}
+    stats = getattr(ctx, "table_stats", None)
+    if isinstance(stats, dict):
+        table.update(stats)
+    return {"structured": {spec.array_field: structured_rows}, "grounding": grounding,
+            "citations": citations, "text": "\n".join(lines), "table": table}
+
+
+def _build_single(sub: Submission, ctx) -> dict:
+    schema = ctx.params.output_schema
+    fields = ctx.params.fields
     answers = {f: sub.answers.get(f) or FieldAnswer(field=f) for f in fields}
 
     structured = None
@@ -112,16 +169,20 @@ def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: date
         value = structured[f] if structured is not None else a.value
         if value is None:
             continue
-        cite = {"url": a.url}
-        title = _title_for(ctx, a.url)
-        if title:
-            cite["title"] = title
-        grounding.append({"field": f, "citations": [cite] if a.url else [], "confidence": _confidence(a)})
+        grounding.append(_grounding_entry(ctx, f, a))
 
-    citations = {f: {"value": a.value, "url": a.url, "title": _title_for(ctx, a.url), "quote": a.quote,
-                     "field_type": a.field_type.value, "citation_status": a.citation_status.value,
-                     "reason": a.reason}
-                 for f, a in answers.items()}
+    citations = {f: _citation_entry(ctx, a) for f, a in answers.items()}
+    return {"structured": structured, "grounding": grounding, "citations": citations,
+            "text": _text(sub, ctx, structured)}
+
+
+def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: datetime,
+                 completed_at: datetime, stop_reason: str, error: dict | None = None) -> dict:
+    params, ledger, tracer = ctx.params, ctx.ledger, ctx.tracer
+    schema = params.output_schema
+    spec = table_spec(params)
+    built = _build_table(sub, ctx, spec) if spec else _build_single(sub, ctx)
+    structured, grounding, citations = built["structured"], built["grounding"], built["citations"]
 
     events = tracer.events
     tokens = {"inputTokens": _sum(events, "input_tokens"), "outputTokens": _sum(events, "output_tokens"),
@@ -133,8 +194,8 @@ def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: date
     if params.input_data is not None:
         request["input"] = {"data": params.input_data}
 
-    errors = validate_structured(structured, schema)
-    return {
+    errors = validate_structured(structured, spec.output_schema if spec else schema)
+    result = {
         "id": tracer.run_id,
         "object": "agent_run",
         "status": status,
@@ -143,7 +204,7 @@ def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: date
         "completedAt": _iso(completed_at),
         "request": request,
         "error": error,
-        "output": {"text": _text(sub, ctx, structured), "structured": structured, "grounding": grounding},
+        "output": {"text": built["text"], "structured": structured, "grounding": grounding},
         "usage": {"agentComputeUnits": sum(tokens.values()), "searches": ledger.searches,
                   "emails": 0, "phoneNumbers": 0},
         "costDollars": {"total": float(ledger.spent), "agentCompute": float(ledger.llm_usd),
@@ -155,3 +216,6 @@ def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: date
                    "deepSearches": ledger.deep, "turns": ledger.turns, **tokens},
         "validation": {"valid": not errors, "errors": errors},
     }
+    if "table" in built:
+        result["table"] = built["table"]
+    return result

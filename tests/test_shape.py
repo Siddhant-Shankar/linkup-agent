@@ -160,3 +160,92 @@ def test_all_sample_tasks_validate():
         r = build(ctx, Submission(answers))
         assert r["validation"]["valid"], (t["id"], r["validation"])
         assert validate_structured(r["output"]["structured"], params.output_schema) == []
+
+
+# ---- table results (input.data rows) ----
+
+def b01_request():
+    import json
+    from pathlib import Path
+    line = (Path(__file__).parent.parent / "bench" / "set_b.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    return json.loads(line)["request"]
+
+
+def table_ctx(request=None, effort=Effort.LOW):
+    req = request or b01_request()
+    ctx = make_ctx(schema=req.get("outputSchema"), input_data=req["input"]["data"])
+    ctx.params.effort = effort
+    return ctx
+
+
+def test_table_b01_shape():
+    ctx = table_ctx()
+    sub = Submission({"rows[0].ceo": sourced("rows[0].ceo", "John Ghingo"),
+                      "rows[0].ceo_since": FieldAnswer("rows[0].ceo_since", reason="no date"),
+                      "rows[2].ceo": sourced("rows[2].ceo", "John Furner")}, note="partial")
+    r = build(ctx, sub)
+    rows = r["output"]["structured"]["rows"]
+    data = ctx.params.input_data
+    assert [x["company"] for x in rows] == [d["company"] for d in data]
+    assert list(rows[0]) == ["company", "ceo", "ceo_since"]
+    assert rows[0] == {"company": "Hormel Foods", "ceo": "John Ghingo", "ceo_since": None}
+    assert rows[1] == {"company": "JPMorgan Chase", "ceo": None, "ceo_since": None}
+    assert r["validation"] == {"valid": True, "errors": []}
+    assert [g["field"] for g in r["output"]["grounding"]] == ["rows[0].ceo", "rows[2].ceo"]
+    assert r["output"]["grounding"][0]["confidence"] == "high"
+    assert len(r["citations"]) == 16
+    assert r["citations"]["rows[1].ceo"]["reason"] is None
+    assert r["citations"]["rows[0].ceo_since"]["reason"] == "no date"
+    assert not any(k.endswith(".company") for k in r["citations"])
+    assert r["request"]["outputSchema"] == ctx.params.output_schema
+    assert r["request"]["input"] == {"data": data}
+
+
+def test_table_integer_column_coerced():
+    req = {"query": "q", "input": {"data": [{"company": "A"}, {"company": "B"}]},
+           "outputSchema": {"type": "object", "required": ["rows"], "properties": {"rows": {
+               "type": "array", "items": {"type": "object", "properties": {
+                   "company": {"type": "string"},
+                   "founded_year": {"type": ["integer", "null"]}}}}}}}
+    ctx = table_ctx(req)
+    r = build(ctx, Submission({"rows[0].founded_year": sourced("rows[0].founded_year", "2019")}))
+    assert r["output"]["structured"]["rows"][0]["founded_year"] == 2019
+    assert r["output"]["structured"]["rows"][1]["founded_year"] is None
+    assert r["validation"]["valid"] is True
+
+
+def test_table_without_schema_uses_synthesized():
+    req = {"query": "q", "input": {"data": [{"name": "A", "city": "X"}, {"name": "B", "city": "Y"}]}}
+    ctx = table_ctx(req)
+    r = build(ctx, Submission({"rows[1].answer": sourced("rows[1].answer", "yes")}))
+    assert r["output"]["structured"] == {"rows": [{"name": "A", "city": "X", "answer": None},
+                                                  {"name": "B", "city": "Y", "answer": "yes"}]}
+    assert r["validation"] == {"valid": True, "errors": []}
+    assert r["request"]["outputSchema"] is None
+    assert set(r["citations"]) == {"rows[0].answer", "rows[1].answer"}
+
+
+def test_table_summary_and_stats():
+    ctx = table_ctx()
+    sub = Submission({"rows[0].ceo": sourced("rows[0].ceo", "A"),
+                      "rows[1].ceo": sourced("rows[1].ceo", "B", status=CitationStatus.QUOTE_NOT_ON_PAGE),
+                      "rows[2].ceo_since": sourced("rows[2].ceo_since", "2026-02-01")})
+    r = build(ctx, sub)
+    assert r["table"] == {"rows": 8, "cells": 16, "filled": 3, "verified": 2, "exaPriceDollars": 0.025,
+                          "capDollars": float(ctx.ledger.cap)}
+    ctx.table_stats = {"rowsFailed": 1, "filled": 99}
+    r = build(ctx, sub)
+    assert r["table"]["rowsFailed"] == 1 and r["table"]["filled"] == 99
+    assert r["table"]["rows"] == 8
+    assert "table" not in build(make_ctx(), Submission.all_null(["a", "b", "c", "n"], "r"))
+
+
+def test_table_text_lines():
+    ctx = table_ctx()
+    sub = Submission({"rows[0].ceo": sourced("rows[0].ceo", "John Ghingo"),
+                      "rows[0].ceo_since": FieldAnswer("rows[0].ceo_since", reason="no date")}, note="partial")
+    lines = build(ctx, sub)["output"]["text"].splitlines()
+    assert len(lines) == 9
+    assert lines[0] == "Hormel Foods, HRL: ceo=John Ghingo; ceo_since=not found (no date)"
+    assert lines[1].startswith("JPMorgan Chase, JPM: ceo=not found (None)")
+    assert lines[-1] == "Note: partial"

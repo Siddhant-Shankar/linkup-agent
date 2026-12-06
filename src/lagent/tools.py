@@ -184,6 +184,7 @@ class _Out:
     error: str | None = None
     urls: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
+    hits: list[Hit] = field(default_factory=list)   # search only: the raw hits, for the table batch stage
 
 
 def _refusal(ctx: RunContext, reason: str) -> str:
@@ -192,7 +193,7 @@ def _refusal(ctx: RunContext, reason: str) -> str:
 
 # ---------------------------------------------------------------- search
 
-async def _search(inp: dict, ctx: RunContext, seeded: bool = False) -> _Out:
+async def _search(inp: dict, ctx: RunContext, seeded: bool = False, max_results: int | None = None) -> _Out:
     out = _Out()
     query = inp.get("query") or ""
     depth = inp.get("depth") or "standard"
@@ -222,7 +223,8 @@ async def _search(inp: dict, ctx: RunContext, seeded: bool = False) -> _Out:
 
     price = config.linkup_cost("search", depth)
     try:
-        res = await ctx.linkup.search(query, depth, max_results=ctx.tier.max_results, from_date=from_date,
+        res = await ctx.linkup.search(query, depth, max_results=max_results or ctx.tier.max_results,
+                                      from_date=from_date,
                                       to_date=to_date, include_domains=inc, exclude_domains=exc)
     except Exception as e:  # LinkupError or anything the client raises
         ledger.refund_linkup("search", depth, False)
@@ -233,6 +235,7 @@ async def _search(inp: dict, ctx: RunContext, seeded: bool = False) -> _Out:
     out.cost = price
     for h in res.hits:
         ctx.store.add_snippet(h.url, h.snippet, h.published_at)
+    out.hits = list(res.hits)
     out.urls = [h.url for h in res.hits]
     out.text = format_hits(res.hits, ctx.tier.snippet_chars)
     state.queries_tried[key] = out.text
@@ -256,6 +259,17 @@ async def seed_search(ctx: RunContext) -> str:
     out = await _safe(_search(inp, ctx, seeded=True), "Search")
     _emit(ctx, "search", inp, out, t0)
     return out.text
+
+
+async def batch_search(ctx: RunContext, query: str, max_results: int) -> list[Hit]:
+    """One guarded, traced search for the table batch stage (decision 27, T5). Returns the raw hits;
+    [] when refused, failed, or a duplicate (a duplicate's hits are already in the store)."""
+    inp = {"query": query, "depth": "standard", "from_date": None, "to_date": None,
+           "include_domains": None, "exclude_domains": None, "max_results": max_results}
+    t0 = time.perf_counter()
+    out = await _safe(_search(inp, ctx, max_results=max_results), "Search")
+    _emit(ctx, "search", inp, out, t0)
+    return out.hits
 
 
 # ---------------------------------------------------------------- fetch

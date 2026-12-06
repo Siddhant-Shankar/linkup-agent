@@ -99,6 +99,7 @@ class RunParams:
     effort: Effort = Effort.LOW
     output_schema: dict | None = None
     input_data: list[dict] | None = None
+    instructions: str | None = None    # a table row run: the whole table's request, shown in the first message
 
     @property
     def fields(self) -> list[str]:
@@ -110,6 +111,66 @@ class RunParams:
         return cls(query=req["query"], effort=Effort(req.get("effort", "low")),
                    output_schema=req.get("outputSchema"),
                    input_data=(req.get("input") or {}).get("data"))
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    """How an input.data request maps onto the caller's schema (milestone 5, decision 27 T5).
+
+    The output is {array_field: [one object per input row, in input order]}. Key columns are item
+    properties the input rows already carry (echoed, not researched); answer columns are the rest.
+    """
+
+    array_field: str                 # e.g. "rows"
+    key_columns: list[str]           # echoed from the input row
+    answer_columns: list[str]        # researched, one cell per row and column
+    item_schema: dict                # JSON schema of one output row
+    rows: list[dict]                 # input.data, as given
+    output_schema: dict              # what output.structured must validate against
+
+    def path(self, row: int, column: str) -> str:
+        """The field path of one cell, as used in citations and grounding: 'rows[2].ceo'."""
+        return f"{self.array_field}[{row}].{column}"
+
+    def label(self, row: int) -> str:
+        """The row's entity, for queries and prompts: its input values joined, e.g. 'Hormel Foods, HRL'."""
+        return ", ".join(str(v) for v in self.rows[row].values() if v not in (None, ""))
+
+
+_NULLABLE_STRING = {"type": ["string", "null"]}
+
+
+def table_spec(params: "RunParams") -> TableSpec | None:
+    """None unless the request carries input.data rows.
+
+    - The schema has an array property whose items are objects with properties (Set B's "rows"):
+      that array is the table. Item properties named like an input key are key columns.
+    - Otherwise (no schema, or a flat schema): the table is "rows"; each item has the input keys as
+      strings plus the schema's properties (or one "answer" column) as nullable answer columns, and
+      output.structured is checked against that synthesized schema.
+    """
+    rows = params.input_data
+    if not rows or not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return None
+    input_keys = list(dict.fromkeys(k for r in rows for k in r))
+    schema = params.output_schema or {}
+    props = schema.get("properties") or {}
+    for name, prop in props.items():
+        t = prop.get("type") if isinstance(prop, dict) else None
+        types = [t] if isinstance(t, str) else (t or [])
+        items = prop.get("items") if isinstance(prop, dict) else None
+        if "array" in types and isinstance(items, dict) and isinstance(items.get("properties"), dict):
+            item_props = items["properties"]
+            keys = [c for c in item_props if c in input_keys]
+            answers = [c for c in item_props if c not in input_keys]
+            return TableSpec(name, keys, answers, items, rows, schema)
+    answer_props = {k: v for k, v in props.items() if k not in input_keys} or {"answer": _NULLABLE_STRING}
+    item_props = {k: {"type": "string"} for k in input_keys} | answer_props
+    item = {"type": "object", "properties": item_props, "required": list(item_props),
+            "additionalProperties": False}
+    synth = {"type": "object", "properties": {"rows": {"type": "array", "items": item}},
+             "required": ["rows"], "additionalProperties": False}
+    return TableSpec("rows", input_keys, list(answer_props), item, rows, synth)
 
 
 def schema_from_fields(fields: list[str]) -> dict:

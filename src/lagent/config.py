@@ -5,7 +5,7 @@ Prices checked 2026-12-06: Claude from Anthropic's pricing table, Linkup from it
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from .types import Effort
@@ -88,6 +88,34 @@ def tier_for(effort: str | Effort) -> Tier:
 def table_cap(effort: str | Effort) -> Decimal:
     """One cap per enrichment table: 2x Exa's price at that effort (decision 27, T5)."""
     return 2 * EXA_PRICE[Effort(effort)]
+
+
+# ---- tables (milestone 5, decision 27 T5) ----
+TABLE_CHUNK = 5               # rows per batch search
+TABLE_BATCH_RESULTS = 20      # Linkup results per batch search (same $0.005 as 8)
+TABLE_BATCH_SNIPPET = 1500    # characters of each result the batch extractor reads
+TABLE_ROW_CONCURRENCY = 4     # gap-stage rows run at a time
+TABLE_TIME_FACTOR = 4         # a table may take 4x the tier's per-run clock
+
+# A gap-stage row run: small, on the tier's own model. Its dollars come from the table ledger.
+_ROW_LIMITS = {
+    Effort.LOW: dict(max_searches=1, max_deep=0, max_fetches=0, max_turns=2, time_s=30),
+    Effort.MEDIUM: dict(max_searches=2, max_deep=0, max_fetches=1, max_turns=3, time_s=60),
+    Effort.HIGH: dict(max_searches=4, max_deep=0, max_fetches=3, max_turns=4, time_s=120),
+}
+
+
+def table_tier(effort: str | Effort) -> Tier:
+    """The table ledger's tier: only the table $ cap and a longer clock bind; counts are per row."""
+    t = tier_for(effort)
+    big = 10**6
+    return replace(t, cap_usd=table_cap(effort), max_searches=big, max_deep=big, max_fetches=big,
+                   max_turns=big, time_s=t.time_s * TABLE_TIME_FACTOR)
+
+
+def row_tier(effort: str | Effort) -> Tier:
+    """A gap-stage row's own limits (child ledger); its $ cap is the table's."""
+    return replace(tier_for(effort), cap_usd=table_cap(effort), **_ROW_LIMITS[Effort(effort)])
 
 
 def claude_cost(model: str, input_tokens: int, output_tokens: int,

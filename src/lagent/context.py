@@ -56,3 +56,4 @@ class RunContext:
     today: date
     state: LoopState = field(default_factory=LoopState)
     row_index: int | None = None
+    table_stats: dict | None = None      # set by table.fill_table; shape.build_result reports it

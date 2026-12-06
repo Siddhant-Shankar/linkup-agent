@@ -83,6 +83,9 @@ def first_message(params: RunParams, seed_results: str, today: date) -> str:
     if params.input_data:
         import json
         data = "\nInput data:\n" + json.dumps(params.input_data, ensure_ascii=False) + "\n"
+    if params.instructions:   # one row of a table: the table's request carries the formats and rules
+        data += ("\nThis task is one row of a larger table request. Follow its rules and formats:\n"
+                 f"{params.instructions}\n")
     return (f"Today is {today.isoformat()}.\n\nTask: {params.query}\n{data}\nFields to return:\n"
             f"{_field_lines(params)}\n\n"
             f"Results of the first search, for the task exactly as written:\n{seed_results}")
