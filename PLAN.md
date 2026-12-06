@@ -39,6 +39,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [x] Delete commit-decisions.ps1
 
 ## 7. Build the agent (BUILD.md milestones)
+- [x] Agent loop designed as modules and functions (decision 27, docs/diagrams/agent-loop.md)
 - [ ] M0-M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29
 - [ ] outputSchema + per-field citations, calibration labels
 - [ ] Medium and high effort tiers

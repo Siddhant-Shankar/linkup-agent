@@ -4,7 +4,7 @@ The step-by-step build plan. Claude Code works through it one milestone at a tim
 
 - **Where:** Claude Code on Windows, in `C:\Users\sshankar\Desktop\linkup-agent`. The cloud workspace can't reach `api.linkup.so`, and the PDF wants the unedited coding-agent sessions in the repo (decision 14).
 - **Keys:** `.env` at the repo root (`ANTHROPIC_API_KEY`, `LINKUP_API_KEY`, `EXA_API_KEY`). It is gitignored. Never print it.
-- **Read first:** `CLAUDE.md`, `DECISIONS.md` and `decisions/`, `02-probes/README.md`, and `02-probes/probe2_linkup.py`. The probe script is a throwaway, but its loop scored 28 of 30. Start from its ideas, not its code style.
+- **Read first:** `docs/diagrams/agent-loop.md` (the module and function map, decision 27), `CLAUDE.md`, `DECISIONS.md` and `decisions/`, `02-probes/README.md`, and `02-probes/probe2_linkup.py`. The probe script is a throwaway, but its loop scored 28 of 30. Start from its ideas, not its code style.
 - **Rules:** one milestone at a time. Commit at the end of each one, with its "done when" output in the commit message. Stop and report after each milestone. Every Claude and Linkup call goes through the budget ledger and gets a trace line.
 
 ---
@@ -26,7 +26,7 @@ The step-by-step build plan. Claude Code works through it one milestone at a tim
 **Tools the model sees** (all `strict: true`):
 
 - `search(query, depth, include_domains?, exclude_domains?, from_date?, to_date?)` calls Linkup `/search` with `outputType: "searchResults"` and `maxResults: 8`. It returns numbered results (title, url, published date, snippet cut to about 400 characters). `deep` is rejected at low.
-- `fetch(url, fields)` calls Linkup `/fetch` with `renderJs: false` first. If the page comes back nearly empty, it retries once with `renderJs: true`. The full text goes into the run's page store. At medium and high, Haiku condenses the page to up to 8 verbatim quotes for `fields`. At low, the page is cut to about 6k tokens.
+- `fetch(url, fields)` calls Linkup `/fetch` with `renderJs: false` first. If the page comes back nearly empty, it retries once with `renderJs: true`. The full text goes into the run's page store. At medium and high, Haiku condenses the page to up to 8 verbatim quotes for `fields`. At low, `reader.trim` cuts the page to about 6k tokens around the field terms and emits a `trim` trace event with the removed spans, so a fact lost in the cut is labelled a reading error (decision 27, T2).
 - `submit_answer(output, citations, field_types, not_found)` ends the loop. `field_types[field]` is one of `sourced`, `estimate` or `not_found` (the calibration types in decision 23). An `estimate` must state its basis. `not_found` needs a reason.
 
 **Query rules** (prompt plus code):
@@ -107,7 +107,7 @@ Then stop and show Sidhant the three answers and one trace.
 - The low tier re-run on the 11 job-change tasks in `probe2_tasks.jsonl` gets at least 10 of 11 right, at a median of $0.01 per task or less.
 
 ### M5. Cheap tables (about 90 min)
-Target: a 20-row table at low effort for **$0.05 or less in total** (2 times Exa's price, down from 8 times), still with a cited URL and quote per field. Report what it actually costs, either way.
+Target: a 20-row table at low effort for **$0.05 or less in total** (2 times Exa's price, down from 8 times). That is now a hard cap: one ledger per table, `config.table_cap(effort)` = 2x Exa's price ($0.05 / $0.20 / $1.00, decision 27 T5), still with a cited URL and quote per field. Report what it actually costs, either way.
 
 - [ ] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
 - [ ] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
