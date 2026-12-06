@@ -92,6 +92,33 @@ class Submission:
 
 
 @dataclass
+class RunParams:
+    """One request, in Exa Agent's shape (decision 7): query, effort, outputSchema, input.data."""
+
+    query: str
+    effort: Effort = Effort.LOW
+    output_schema: dict | None = None
+    input_data: list[dict] | None = None
+
+    @property
+    def fields(self) -> list[str]:
+        props = (self.output_schema or {}).get("properties") or {}
+        return list(props) if props else ["answer"]
+
+    @classmethod
+    def from_request(cls, req: dict) -> "RunParams":
+        return cls(query=req["query"], effort=Effort(req.get("effort", "low")),
+                   output_schema=req.get("outputSchema"),
+                   input_data=(req.get("input") or {}).get("data"))
+
+
+def schema_from_fields(fields: list[str]) -> dict:
+    """The CLI's schema for a task's output_fields: every field a nullable string."""
+    return {"type": "object", "properties": {f: {"type": ["string", "null"]} for f in fields},
+            "required": list(fields), "additionalProperties": False}
+
+
+@dataclass
 class FieldCheck:
     field: str
     status: CitationStatus

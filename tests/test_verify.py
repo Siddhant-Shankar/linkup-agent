@@ -86,6 +86,21 @@ def test_small_typo_passes_fuzzy(store):
     assert quote_on_page("Anthropic is headquartered in San Francisco, Califórnia, at 548 Market Street", PAGE)
 
 
+def test_short_exact_date_passes_but_short_fuzzy_fails(store):
+    s = PageStore()
+    s.put("https://x.example/models", "Introducing Claude Fable 5.2\n\nNov 9, 2026\n\nOlder post\n\nOct 1, 2026")
+    ok = verify_field(fa("2026-11-09", url="https://x.example/models", quote="Nov 9, 2026"), s)
+    assert ok.status == CS.VERIFIED
+    bad = verify_field(fa("2026-11-08", url="https://x.example/models", quote="Nov 8, 2026"), s)
+    assert bad.status == CS.QUOTE_NOT_ON_PAGE
+    tiny = verify_field(fa("2026", url="https://x.example/models", quote="in 2026"), s)
+    assert tiny.status == CS.QUOTE_NOT_ON_PAGE and tiny.detail == "quote too short"
+
+
+def test_fuzzy_never_changes_numbers():
+    assert not quote_on_page("In its latest round Anthropic raised $14 billion at a post-money valuation", PAGE)
+
+
 def test_bare_value_is_not_a_quote(store):
     assert verify_field(fa("San Francisco", quote="San Francisco"), store).status == CS.QUOTE_NOT_ON_PAGE
 

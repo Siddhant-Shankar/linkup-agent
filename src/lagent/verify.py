@@ -15,7 +15,8 @@ from .pages import PageStore
 from .types import CitationStatus, FieldAnswer, FieldCheck, FieldType, Submission, VerifyReport
 
 FUZZY_MIN = 90          # rapidfuzz partial_ratio, 0-100
-MIN_QUOTE_CHARS = 12    # after normalising: a bare value is not a quote
+MIN_QUOTE_CHARS = 8     # after normalising, for an exact match ("Nov 9, 2026" in a listing)
+MIN_FUZZY_CHARS = 20    # fuzzy matching only for longer quotes: "Nov 8, 2026" must not match "Nov 9, 2026"
 
 _TRANSLATE = str.maketrans({
     "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
@@ -46,9 +47,13 @@ def quote_on_page(quote: str, text: str) -> bool:
     q = q.strip(" .…").strip()
     if q in t:
         return True
-    if len(q) > len(t):
+    if len(q) < MIN_FUZZY_CHARS or len(q) > len(t):
         # partial_ratio aligns the shorter string inside the longer one; a quote longer than the
         # page would pass just by containing it.
+        return False
+    # A near match may differ in wording, never in numbers: every number in the quote is on the page.
+    page_nums = set(_digit_tokens(t))
+    if any(n not in page_nums for n in _digit_tokens(q)):
         return False
     return fuzz.partial_ratio(q, t) >= FUZZY_MIN
 
@@ -114,6 +119,8 @@ def verify_field(ans: FieldAnswer, store: PageStore) -> FieldCheck:
         return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "no quote")
     if normalize(ans.quote) == normalize(str(ans.value)):
         return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "quote is only the value")
+    if len(normalize(ans.quote)) < MIN_QUOTE_CHARS:
+        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "quote too short")
     texts = store.texts_for(ans.url)
     if not texts:
         return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "no text held for url")

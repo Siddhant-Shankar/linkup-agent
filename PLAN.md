@@ -41,7 +41,8 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 ## 7. Build the agent (BUILD.md milestones)
 - [x] Agent loop designed as modules and functions (decision 27, docs/diagrams/agent-loop.md)
 - [x] M0: skeleton, Linkup client, config and prices, ledger, LLM gateway, `lagent ping` (trace.py and recorder.py reviewed: sound)
-- [ ] M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29
+- [x] M1: loop, Linkup tools, budget guard, citation check, trace, CLI; low effort on tasks 1, 13, 29 (all right; $0.012, $0.012, $0.016)
+- Build split (CLAUDE.md section 6, from 2026-12-06): Opus wrote verify, reader.trim, context, prompts, agent; the builder subagent (Sonnet) wrote gate, tools, cli and the ledger tests, each reviewed before commit. `.claude/builder.md` is not under `.claude/agents/`, so it isn't registered as an agent type; builders run as general-purpose on Sonnet with its instructions in the brief.
 - [ ] outputSchema + per-field citations, calibration labels
 - [ ] Medium and high effort tiers
 - [ ] Batched table filling (target: 20 rows for $0.05 or less)

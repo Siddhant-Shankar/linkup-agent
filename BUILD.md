@@ -70,11 +70,11 @@ Tick each box only when its "done when" test passes. Paste that test's output in
 **Done when:** `uv run lagent ping` runs one Linkup search and one Haiku call, then prints both latencies and costs. `uv run pytest` passes (an empty test suite is fine).
 
 ### M1. Low effort, end to end, on 3 tasks, with a trace (about 90 min). Keep it small.
-- [ ] `config.py` with the low tier only
-- [ ] `trace.py` (events as above, written to `traces/<run_id>.jsonl`)
-- [ ] `agent.py`: seeded first search (the question as typed), the loop, the `search` / `fetch` / `submit_answer` tools, simple count caps, and cost added up from `usage` plus Linkup prices
-- [ ] The URL-seen check only (the full verifier comes in M2)
-- [ ] `cli.py`: `lagent run "<query>" --effort low --fields ceo,hq_city` and `lagent task <id>`, which reads `00-problem-statement/sample_30_tasks.csv` and builds an all-string, nullable schema from `output_fields`
+- [x] `config.py` with the low tier only (all three tiers are in, as data)
+- [x] `trace.py` (events as above, written to `traces/<run_id>.jsonl`)
+- [x] `agent.py`: seeded first search (the question as typed), the loop, the `search` / `fetch` / `submit_answer` tools, simple count caps, and cost added up from `usage` plus Linkup prices
+- [x] The URL-seen check only (the full verifier landed early, so M1 runs with it)
+- [x] `cli.py`: `lagent run "<query>" --effort low --fields ceo,hq_city` and `lagent task <id>`, which reads `00-problem-statement/sample_30_tasks.csv` and builds an all-string, nullable schema from `output_fields`
 
 **Done when** `lagent task 1`, `lagent task 13` and `lagent task 29` all show:
 - every field has a value plus a citation URL that was seen in the run, or is null with a reason. **#29 must be null.**
