@@ -1,0 +1,123 @@
+# CLAUDE.md: Linkup Agent take-home
+
+Guidance for any coding agent (and human) working on this project. Read this first.
+
+- Task source of truth: `00-problem-statement/Linkup_Agent_Take-Home.pdf`
+- Their 30 sample tasks: `00-problem-statement/sample_30_tasks.csv` (columns: id, category, task, output_fields)
+- Plain-language summary: `01-understanding/task-explained.md`
+- Diagrams: `01-understanding/system-diagrams.md`
+- Scope check (PDF ask vs our plan): `01-understanding/scope-vs-pdf.md`
+- Implementation plan (Claude Doc): https://claude.ai/artifact/F2LP1mNKuERo9PGJphdKXt
+- Deployment plan: https://claude.ai/artifact/L8RA7kJxrVLE5umm87Jg64
+- Explainer page: `how-it-works.html`
+
+**Status (2026-12-05): pre-build.** Sidhant is reading the PDF and comparing notes with the plan. Do not write code until Sidhant says the build starts.
+
+**Deadline: Sunday 2026-12-06, night** (the hiring manager extended the PDF's 72 hours to Sunday night; confirmed by Sidhant 2026-12-05).
+
+> Legend: ⚠️ **CONFLICT** = the PDF says something different from a decision below. ❓ **OPEN** = needs Sidhant's call.
+
+---
+
+## 1. What we are building
+
+1. **Linkup Agent**: a research agent whose only web tools are Linkup `/search` and `/fetch`.
+   Inputs: `query`, `effort` (low | medium | high), optional `outputSchema`, optional `input.data` rows.
+   Every run returns a trace: tool calls, tokens, $ cost, wall time.
+2. **Benchmark** of Linkup Agent vs Exa Agent on the same tasks at matched effort, LLM-judged, with a written interpretation.
+3. **Deliverables**: GitHub repo (harness, eval runner, raw results + traces, README with 5-minute quickstart, results table + interpretation), plus the full unedited coding-agent session logs.
+
+## 2. Decisions so far (from project memory and the plan, 2026-12-02)
+
+### Stack
+- Plain Python. Package `lagent` under `src/lagent`, benchmark under `bench/`.
+- **Own tool-use loop on the Claude Messages API.** No MCP, no managed agent framework, no Temporal.
+- Tools are plain Claude tool definitions: `linkup_search`, `linkup_fetch`. Our Python executes them, which lets us enforce budgets and log every step.
+- Exa Agent is only the opponent, called through its API with identical inputs.
+- Agent core is `async run(params, on_event)`, shared by CLI, bench and the optional server.
+- CLI first. Small UI optional (static results dashboard Sunday; live UI only if time allows).
+
+### Effort levels
+Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Claude tokens together).
+
+| Effort | $ cap | Main model | Page reader | Searches | Fetches | Rounds | Time cap | Checks |
+|---|---|---|---|---|---|---|---|---|
+| low | $0.025 | Claude Haiku 5.5 | (same) | ≤3 | ≤2 | 2 | 30 s | URL was seen |
+| medium | $0.10 | Claude Sonnet 5.5 (thinking effort low) | Haiku 5.5 | ≤6 (1 deep) | ≤6 | 4 | 90 s | URL + quote on page |
+| high | $0.50 | Claude Opus 5.5 (thinking effort medium) | Haiku 5.5 | ≤16 (2 deep) | ≤15 | 8 | 300 s | + one re-search for weak fields |
+
+- Model mapping confirmed by Sidhant 2026-12-02.
+- Enrichment budgets are **per row**; compared with Exa on total $ per run.
+- ❓ **OPEN**: Exa Agent prices ($0.025 / $0.10 / $0.50) were taken from Exa's pricing on 2026-12-02. Re-check https://exa.ai/docs/reference/pricing before freezing caps.
+
+### Loop behaviour
+- Claude plans sub-questions and issues several searches/fetches per round, run in parallel.
+- Budget guard: skips near-duplicate queries, reuses fetched pages, refuses calls past the cap, reports "budget left" back to the model.
+- Long pages condensed to quotes by the page reader.
+- Output: every field has `value`, source `url`, `quote`, or is `null` with a reason. We verify each URL was actually seen in this run and each quote is on the page. An honest null beats a confident wrong answer.
+
+### Benchmark
+- ~~60 frozen test tasks with an enrichment-heavy mix~~ (2026-12-02 plan; superseded by the proposal below now that we have their 30 tasks).
+- ❓ **OPEN, proposed 2026-12-05:** two test sets, reported in two separate tables.
+  - **Set A: their 30 sample tasks, run unchanged** (company 8 · fresh 6 · people 5 · finance 5 · longtail 4 · unanswerable 2). Nobody tunes on them. This is the "we didn't rig it" table.
+  - **Set B: ~30 of our own tasks**, which is where we show our tricks and why (PDF: "show me your tricks"): enrichment tables with `input.data` 15 · long lists 5 · multi-step 5 · deep research at high 3 · unanswerable 2. Weighting disclosed and scored per category.
+  - **Tuning set:** ~20 tasks we write in the same six categories as theirs, never reused in A or B.
+  - Gold answers: write them for Set A (as of the run date) and for Set B's tables and lookups before any test run.
+- Blind LLM judge (answers relabelled A/B); tables scored field by field against known answers; 30 answers also hand-graded.
+- Headline metrics, in order: (1) cost per correct answer at low/medium, (2) field accuracy on tables, wrong and blank counted separately, (3) citation precision (does the page really say it; Exa checked the same way), (4) latency, median and p90.
+- Strategy: the most reliable honest win. Lead on enrichment, cost per correct, citation accuracy. **Concede high-effort deep research openly.**
+- Fairness gates: tasks frozen before either agent runs them; agent config tagged `v1-frozen` before test runs; identical inputs to both agents.
+
+### Deployment (proposed, awaiting Sidhant's review)
+- Reviewer path: `uv run` primary; `docker compose up` as tested option B; CI pushes an image to GHCR.
+- Hosted demo on Cloud Run (max-instances=1, no CPU throttling, timeout 900, Secret Manager). Fallback Fly.io. Needs a GCP billing account from Sidhant.
+- API mirrors Exa: `POST/GET /agent/runs`, `/events` SSE, `/cancel`. Spend guards: bearer key, 2 concurrent, ~$1 per run cap, daily kill switch.
+- Kubernetes: README section only.
+- Cut line: skip the hosted API if the benchmark isn't done by Saturday afternoon.
+
+## 3. Where the PDF conflicts with or adds to these decisions
+
+1. ✅ **RESOLVED: deadline.** PDF says 72 hours; the hiring manager gave Sidhant until Sunday night.
+2. ✅ **RESOLVED: schedule.** The old Thu/Fri freeze gates have passed; replaced by the weekend schedule in section 4.
+3. ⚠️ **CONFLICT: Exa budget.** Plan assumes ~$9 Exa credit left (60 low, 30 medium, 6 high, 3 smoke). PDF: $20 free per account, ~500 tasks, multiple accounts are fine, and the hiring manager will help with credits. We can afford all tasks at all three efforts, and more tasks. Under-sampling medium/high may look like a weakness.
+4. ⚠️ **CONFLICT: output shape.** PDF: "return valid JSON with a source URL for every field" for `outputSchema`. Our plan wraps each field as `{value, url, quote}`, which is **not** valid against the caller's own schema. Proposed fix: return `output` that validates against the caller's schema exactly, plus a parallel `citations` object (field path → url, quote). Mirror Exa Agent's response shape where possible.
+5. ⚠️ **MISSING: unedited coding-agent sessions.** Deliverable #3. Not in the plan. Every build session (Claude Code transcripts, these project threads) must be exported into the repo, dead ends included. Don't tidy them.
+6. ⚠️ **MISSING: disagreement attribution.** PDF wants each disagreement labelled retrieval / reading / reasoning / harness from the traces. Plan has scoring but no attribution step. Traces must log enough (queries, returned URLs, fetched text, quotes used) to tell these apart; add a labelling pass (LLM-assisted, hand-checked).
+7. ⚠️ **MISSING: three required conclusions.** Where Linkup's index beats/trails Exa's; the single most valuable harness change; what Linkup should build next. Plan has wins/losses but not these as explicit README sections.
+8. ⚠️ **CONFLICT: their task mix is not our planned mix.** The 30 samples (now in the CSV) have **no** enrichment (`input.data`) tasks, no long lists and no deep research. They are short factual lookups with named output fields: company 8, fresh 6, people 5, finance 5, longtail 4, unanswerable 2. Implications:
+   - Our strongest planned category (enrichment) isn't in their sample, so we must bring it ourselves in Set B and explain why it matters.
+   - **Longtail** tasks are multilingual (French, German) and niche (French company register, INSEE, a Paris bakery). Linkup's European focus may help here; the agent must search in the task's language.
+   - **Unanswerable** tasks reward an honest null. Our "null beats a wrong guess" design fits; the judge must score a correct "not found" as a win.
+   - **Fresh** tasks ("latest", "most recent") need the run date recorded and gold answers dated, or the judge will disagree with itself.
+   - Every task lists `output_fields`, so each can run as an `outputSchema` task (all fields string unless obviously numeric), which exercises the citation-per-field rule on every task.
+9. **"Metrics that matter in the search industry".** PDF wants quality, latency "& more". Our four metrics fit; consider also freshness (dated facts) and failure/timeout rate, which are cheap to report.
+10. **Deployment is not asked for.** PDF asks for clone-to-first-result in 5 minutes, nothing hosted. Cloud Run, the HTTP API and k8s are extras; they should never delay the benchmark or the write-up.
+11. **Benchmark weighting vs "don't rig in an obvious way".** Our enrichment-heavy mix is acceptable only because it is disclosed and scored per category. Keep an unweighted (equal per category) total alongside.
+12. **"Try to make your research agent win" vs conceding high effort.** Consistent: PDF asks for honesty. Still try at high; just don't bend the bench to hide the loss.
+
+## 4. Weekend schedule (times US Central, Sidhant's zone)
+
+| When | Work | Gate |
+|---|---|---|
+| Sat 9-10 AM | Sidhant reviews these docs and confirms the Set A / Set B proposal | Go-ahead to build |
+| Sat 10 AM-1 PM | Core: tool loop, `linkup_search`/`linkup_fetch`, budget guard, trace, CLI. Low effort working on 3 sample tasks | First traced run |
+| Sat 10 AM-1 PM (in parallel) | Exa Agent client; bench runner skeleton; draft Set B and tuning tasks | |
+| Sat 1-4 PM | `outputSchema` + citations map, `input.data` enrichment, medium/high configs, citation verifier | |
+| Sat 4 PM | **Freeze Set A golds + Set B tasks and golds** | Tasks frozen |
+| Sat 4-8 PM | Tune on the tuning set only; scoring: blind judge, field scorer, citation checker | |
+| Sat 8-9 PM | **Tag `v1-frozen`**; smoke test both agents; start full runs (A + B, both agents, low/medium/high) | Config frozen |
+| Overnight | Runs finish | |
+| Sun 8-11 AM | Score; hand-grade 30 answers; label disagreements (retrieval / reading / reasoning / harness) | |
+| Sun 11 AM-3 PM | README: results tables (A, B, weighted + unweighted), interpretation, the three required conclusions | |
+| Sun 3-6 PM | Clean-clone 5-minute test; export unedited coding-agent sessions into the repo; optional Docker | |
+| Sun 6-9 PM | Buffer, final read, share repo | Send |
+
+Cut line: the hosted API, Cloud Run and k8s are dropped unless everything above is done by Sunday 3 PM.
+
+## 5. Working rules for coding agents
+- Don't start coding until Sidhant gives the go-ahead.
+- Never change frozen tasks or the frozen agent config after test runs start; log any change as a new version.
+- Every LLM and tool call goes through the budget guard and gets a trace line. No untraced calls.
+- Keep secrets in `.env` (gitignored): `ANTHROPIC_API_KEY`, `LINKUP_API_KEY`, `EXA_API_KEY`.
+- Save raw results and traces as committed JSONL; the README table is generated from them, never typed by hand.
+- Report losses as plainly as wins.
