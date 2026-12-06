@@ -7,6 +7,9 @@ and summary.md. The README tables are generated from these files, never typed by
 
     uv run python -m bench.score --sweep NAME [--seed 7] [--no-judge] [--no-citations]
 
+Each sweep is scored twice from the same runs, once per citation check (decision 33): v1 writes the files
+above, v2 writes scores_v2.jsonl and summary_v2.*. No agent is run again.
+
 The judge client and the page fetcher are injected, so tests never touch the network.
 """
 from __future__ import annotations
@@ -25,9 +28,10 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from bench.judge import JudgeItem, judge as run_judge
-from bench.model import RESULTS, GoldField, Task, expected_type, flatten_gold, load_tasks
+from bench.model import RESULTS, ROOT, GoldField, Task, expected_type, flatten_gold, load_tasks
 from lagent.config import linkup_cost
-from lagent.verify import digits_in_quote, words_in_quote
+from lagent.shape import coerce_value
+from lagent.verify import value_supported
 
 # ---------------------------------------------------------------- normalising
 
@@ -410,7 +414,38 @@ def _excerpt(value: Any, page: str) -> str:
     return page[:300]
 
 
-def check_citation(value: Any, texts: list[str | None], urls: list[str]) -> tuple[str, str | None, str | None]:
+def replay_check(records: list[dict], version: int, traces: Path) -> list[dict]:
+    """Our records as check `version` would have left them, from the traces. v1 is what ran.
+
+    Only values v1 removed as value_not_in_quote can come back: their quotes were already found on the page.
+    Single-question fields only. The run itself is not replayed, so cost and time stay as they were.
+    """
+    if version == 1:
+        return records
+    out = []
+    for r in records:
+        gone = [k for k, c in (r.get("citations") or {}).items()
+                if (c.get("reason") or "").startswith("unverified (value_not_in_quote)")]
+        path = traces / f"{r.get('run_id')}.jsonl"
+        if r["agent"] != "linkup" or not gone or not path.exists():
+            out.append(r)
+            continue
+        events = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        last = {e["field"]: e for e in events if e["kind"] == "verify" and e.get("row_index") is None}
+        r = json.loads(json.dumps(r))
+        props = (r["request"].get("outputSchema") or {}).get("properties") or {}
+        for k in gone:
+            e = last.get(k)
+            if e and k in (r["structured"] or {}) and value_supported(e["value"], e["quote"], version, links=True):
+                r["structured"][k] = coerce_value(e["value"], props.get(k))
+                r["citations"][k].update(value=e["value"], field_type=e["field_type"], citation_status="verified",
+                                         reason=None)
+        out.append(r)
+    return out
+
+
+def check_citation(value: Any, texts: list[str | None], urls: list[str],
+                   version: int = 1) -> tuple[str, str | None, str | None]:
     """(state, url that passed, excerpt)."""
     if not urls:
         return "no_citation", None, None
@@ -418,7 +453,7 @@ def check_citation(value: Any, texts: list[str | None], urls: list[str]) -> tupl
     if not got:
         return "unreachable", None, None
     for u, t in got:
-        if digits_in_quote(value, t) and words_in_quote(value, t):
+        if value_supported(value, t, version):
             return "supported", u, _excerpt(value, t)
     return "unsupported", None, None
 
@@ -445,7 +480,7 @@ def _status(score: float | None, value: Any, gold: Any, method: str) -> str:
 
 
 async def score_records(records: list[dict], tasks: list[Task], *, judge_client=None, fetch=None, seed: int = 7,
-                        stored: list[dict] | None = None):
+                        stored: list[dict] | None = None, check: int = 1):
     """-> (score rows, new judgments, scoring cost dict). stored: judgments from earlier scorings, reused."""
     latest = latest_records(records)
     tasks_by_key = {t.key: t for t in tasks}
@@ -532,7 +567,7 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
             if fetch is None:
                 row["citation"] = "not_checked" if urls else "no_citation"
             else:
-                state, url, exc = check_citation(row["value"], [texts.get(u) for u in urls], urls)
+                state, url, exc = check_citation(row["value"], [texts.get(u) for u in urls], urls, check)
                 row["citation"], row["cited_url"], row["excerpt"] = state, url, exc
         if row["value"] is None:
             row["answer_type"] = "not_found"
@@ -688,24 +723,31 @@ def _write_jsonl(path: Path, items: list[dict]) -> None:
             fh.write(json.dumps(it, ensure_ascii=False, default=str) + "\n")
 
 
+def title(sweep: str, check: int) -> str:
+    return sweep if check == 1 else f"{sweep}, citation check v{check} applied to the same runs"
+
+
 async def run_scoring(sweep: str, *, root: Path = RESULTS, tasks: list[Task] | None = None,
-                      judge_client=None, fetch=None, seed: int = 7) -> dict:
+                      judge_client=None, fetch=None, seed: int = 7, check: int = 1,
+                      traces: Path = ROOT / "traces") -> dict:
     d = Path(root) / sweep
-    records = load_runs(d)
+    suffix = "" if check == 1 else f"_v{check}"
+    records = replay_check(load_runs(d), check, traces)
     if tasks is None:
         tasks = load_tasks(sorted({r["set"] for r in records}))
     jp = d / "judgments.jsonl"
     stored = [json.loads(x) for x in jp.read_text(encoding="utf-8").splitlines() if x.strip()] if jp.exists() else []
     rows, new, scoring = await score_records(records, tasks, judge_client=judge_client, fetch=fetch, seed=seed,
-                                             stored=stored)
+                                             stored=stored, check=check)
     judgments = stored + new   # append-only: every judgment ever paid for, and its cost
     scoring["judge_usd"] = sum(float(j.get("cost_usd") or 0) for j in judgments)
     summary = summarize(rows, records, scoring)
-    _write_jsonl(d / "scores.jsonl", rows)
+    _write_jsonl(d / f"scores{suffix}.jsonl", rows)
     _write_jsonl(d / "judgments.jsonl", judgments)
-    (d / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str) + "\n",
+    (d / f"summary{suffix}.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str) + "\n",
                                     encoding="utf-8", newline="\n")
-    (d / "summary.md").write_text(render_markdown(summary, sweep), encoding="utf-8", newline="\n")
+    (d / f"summary{suffix}.md").write_text(render_markdown(summary, title(sweep, check)), encoding="utf-8",
+                                           newline="\n")
     return summary
 
 
@@ -717,7 +759,6 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-citations", action="store_true")
     a = ap.parse_args(argv)
     from dotenv import load_dotenv
-    from bench.model import ROOT
     load_dotenv(ROOT / ".env")
     judge_client = fetch = None
     if not a.no_judge:
@@ -730,8 +771,12 @@ def main(argv: list[str] | None = None) -> None:
         async def inner(url: str) -> str | None:
             return (await client.fetch(url)).text or None
         fetch = PageCache(inner, RESULTS / ".page_cache")
-    summary = asyncio.run(run_scoring(a.sweep, judge_client=judge_client, fetch=fetch, seed=a.seed))
-    print(render_markdown(summary, a.sweep))
+
+    async def both() -> None:
+        for check in (1, 2):
+            summary = await run_scoring(a.sweep, judge_client=judge_client, fetch=fetch, seed=a.seed, check=check)
+            print(render_markdown(summary, title(a.sweep, check)))
+    asyncio.run(both())
 
 
 if __name__ == "__main__":

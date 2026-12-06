@@ -404,3 +404,27 @@ def test_task_2_accepts_either_round():
     assert S.rule_score(date, "2026-09-08")[0] == 1.0 and S.rule_score(date, "November 19, 2026")[0] == 1.0
     assert S.rule_score(amount, "110000000")[0] == 1.0
     assert S.rule_score(amount, "EUR 1.7B")[0] is None and "Deutsche Telekom" in S._accept_text(amount)
+
+
+def test_replay_restores_only_what_check_v2_accepts(tmp_path):
+    t = Task(set="A", id="28", category="c", scoring="fields", gold={"population": "132117", "year": "2023"},
+             request={"query": "Q", "outputSchema": {"properties": {"population": {"type": ["string", "null"]}}}})
+    r = rec(t, "linkup", {"population": None, "year": None})
+    r["run_id"] = "tr"
+    r["request"] = t.request
+    r["citations"] = {k: {"value": None, "field_type": "not_found", "url": "u", "citation_status": "value_not_in_quote",
+                          "reason": "unverified (value_not_in_quote): x"} for k in ("population", "year")}
+    (tmp_path / "tr.jsonl").write_text("\n".join(json.dumps({
+        "kind": "verify", "row_index": None, "field": f, "value": v, "quote": "Annecy : 132 117",
+        "field_type": "sourced"}) for f, v in (("population", "132117"), ("year", "2023"))), encoding="utf-8")
+    assert S.replay_check([r], 1, tmp_path) == [r]
+    new = S.replay_check([r], 2, tmp_path)[0]
+    assert new["structured"] == {"population": "132117", "year": None} and r["structured"]["population"] is None
+    assert new["citations"]["population"]["field_type"] == "sourced"
+
+
+def test_page_check_versions():
+    page = ["Cresta was bought for $2.7B on 2026-11-02."]
+    for value in ("Approximately $2.7 billion", "November 2, 2026"):
+        assert S.check_citation(value, page, ["u"], 1)[0] == "unsupported"
+        assert S.check_citation(value, page, ["u"], 2)[0] == "supported"

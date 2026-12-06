@@ -34,3 +34,4 @@ A running log of the choices we've made and why, oldest first. Each decision has
 30. [How tables were built: table spec, row ledgers, waves, the batch prompt (M5)](decisions/30-table-build-details.md)
 31. [The run store as built: Alembic 0001-0006](decisions/31-storage-as-built.md)
 32. [The benchmark runner, scorer and judge as built; dry run on 3 Set A tasks](decisions/32-benchmark-runner.md)
+33. [Citation check v2 compares numbers and dates by value; Set A re-scored beside v1](decisions/33-citation-check-v2.md)

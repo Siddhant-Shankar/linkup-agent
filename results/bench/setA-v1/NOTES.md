@@ -25,10 +25,13 @@ All 10 blanks (8 at low, 2 at medium) are values the agent gave and our verifier
 - Task 28 is a plain bug: the quote says "132 117" and the value is "132117". The others quote a sentence that lacks part of the value ("Gomez is the company's CEO").
 - Keeping the 6 right values at low would have given 52 of 55 against Exa's 53. This is a harness error under decision 15. The agent is frozen, so a fix is a new version.
 
-## Don't quote citation precision or calibration yet
+**Update, check v2 (decision 33):** the same runs scored with numbers and dates compared by value are in `summary_v2.md`. Ours goes to 47 of 55 at low and 16 of 17 at medium; Exa is unchanged. v2 was built after seeing Set A, so v1 above stays the headline.
 
-The cited-page check looks for the value's words and numbers, so it depends on how an answer is written. It marks "Approximately $2.7 billion", "3.75% to 4.00%" and "$478,834 million" unsupported even though they were judged right. Exa writes values like that more often than we do, so the check favours us. Calibration uses the same check. Both need a fairer check, or hand checks, before they go in the README.
+## Don't quote citation precision or calibration from v1
 
+v2 fixes most of what follows, and with it our lead on citation precision at low and medium disappears (0.911 against Exa's 0.917 at low). Both versions still need hand checks.
+
+The v1 cited-page check looks for the value's words and numbers, so it depends on how an answer is written. It marks "Approximately $2.7 billion", "3.75% to 4.00%" and "$478,834 million" unsupported even though they were judged right. Exa writes values like that more often than we do, so the check favours us. Calibration uses the same check. 
 ## Other caveats
 
 - **Task 2's key was widened after the results were seen** (Sidhant, 2026-12-06; logged in decision 15). At high, both agents answered Deutsche Telekom's EUR 100M add-on of 2026-11-19 instead of the EUR 3B round of 2026-09-08. Either now counts, which moved both from 3 to 5 of 5.
