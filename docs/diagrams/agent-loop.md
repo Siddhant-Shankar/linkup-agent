@@ -6,119 +6,48 @@ Related: what each step writes to storage is in [request-flow.md](request-flow.m
 
 ## 1. Modules and their main functions
 
-Package `src/lagent/`. Arrows read "calls". Every Claude call goes through `llm.LLM.turn` and every Linkup call through `tools.execute_all`, so both are charged to the `Ledger` and traced (CLAUDE.md section 5).
+Package `src/lagent/`. **Each box is one Python file.** Its first line says whether the file holds a class (because it keeps state during a run) or plain functions. Arrows read "calls", labelled with what is called. Every Claude call goes through `LLM.turn` and every Linkup call through `tools.execute_all`, so both are charged to the `Ledger` and traced (CLAUDE.md section 5).
 
 ```mermaid
-classDiagram
-    direction LR
-    class agent {
-        +run(params, on_event) RunResult
-        +answer_question(ctx) Submission
-        -loop(ctx, messages) Submission
-    }
-    class table {
-        +fill_table(ctx) Submission
-        +chunk_rows(rows, size=5) list~Chunk~
-        +batch_chunk(chunk, ctx) list~Cell~
-        +gap_list(cells) list~RowGap~
-        +fill_row_gaps(gap, ctx) list~Cell~
-    }
-    class config {
-        +Tier frozen dataclass
-        +TIERS dict
-        +tier_for(effort) Tier
-        +table_cap(effort) Decimal
-    }
-    class ledger {
-        +Ledger(cap, tier)
-        +admit(call) Admit or Refuse
-        +charge_llm(model, usage) Decimal
-        +charge_linkup(kind, depth, render_js) Decimal
-        +left() Left
-        +near_limit() bool
-        +must_stop() bool
-        +reserve Decimal
-    }
-    class tools {
-        +SEARCH, FETCH, SUBMIT tool schemas
-        +execute_all(tool_uses, ctx) list~ToolResult~
-        -guard(tool_use, ctx) Decision
-        -is_near_duplicate(query, tried) bool
-    }
-    class linkup {
-        +LinkupClient
-        +search(query, depth, from_date, domains) list~Hit~
-        +fetch(url, render_js) str
-    }
-    class pages {
-        +PageStore
-        +put(url, text) Page
-        +get(url) Page or None
-        +mark_seen(urls)
-        +was_seen(url) bool
-    }
-    class reader {
-        +trim(page, fields) Trimmed
-        +condense(page, fields, llm) list~Quote~
-        +keep_verbatim(quotes, page) list~Quote~
-    }
-    class llm {
-        +LLM(client, ledger, tracer)
-        +turn(model, effort, system, tools, messages) Message
-    }
-    class prompts {
-        +system_prompt(tier) str
-        +first_message(params, seed_hits, today) str
-        +budget_line(left) str
-        +pushback(reasons) str
-        +repair(report) str
-        +NUDGE, WRAP_UP, FINAL_TURN
-    }
-    class gate {
-        +check_submission(sub, state, tier) list~PushBack~
-        -below_min_search(field, state, tier) bool
-        -needs_dated_search(field, state) bool
-        -weak_source(field, store) bool
-    }
-    class verify {
-        +normalize(text) str
-        +quote_on_page(quote, text) bool
-        +digits_in_quote(value, quote) bool
-        +verify_field(answer, store) CitationStatus
-        +verify_submission(sub, store) Report
-    }
-    class shape {
-        +build_result(sub, ctx) RunResult
-        +validate_structured(output, schema)
-    }
-    class trace {
-        +Tracer(on_event)
-        +emit(kind, fields)
-    }
+flowchart TD
+    ENTRY["cli.py / bench runner"]
+    AGENT["agent.py : functions<br/>run(params, on_event)<br/>answer_question(ctx)<br/>loop(ctx, messages)<br/>dataclass RunContext"]
+    CONFIG["config.py : dataclass Tier<br/>TIERS, tier_for(effort)<br/>table_cap(effort)"]
+    TABLE["table.py : functions<br/>fill_table(ctx)<br/>chunk_rows(rows, size=5)<br/>batch_chunk(chunk, ctx)<br/>gap_list(cells)<br/>fill_row_gaps(gap, ctx)"]
+    GATE["gate.py : functions<br/>check_submission(sub, state, tier)"]
+    VERIFY["verify.py : functions<br/>normalize, quote_on_page<br/>digits_in_quote<br/>verify_field, verify_submission"]
+    SHAPE["shape.py : functions<br/>build_result(sub, ctx)<br/>validate_structured(output, schema)"]
+    PROMPTS["prompts.py : functions and constants<br/>system_prompt, first_message<br/>budget_line, pushback, repair<br/>NUDGE, WRAP_UP, FINAL_TURN"]
+    TOOLS["tools.py : functions<br/>SEARCH, FETCH, SUBMIT schemas<br/>execute_all(tool_uses, ctx)<br/>guard(tool_use, ctx)<br/>is_near_duplicate(query, tried)"]
+    LLM["llm.py : class LLM<br/>turn(model, effort, system, tools, messages)"]
+    LINKUP["linkup.py : class LinkupClient<br/>search(query, depth, from_date, domains)<br/>fetch(url, render_js)"]
+    PAGES["pages.py : class PageStore<br/>put, get, mark_seen, was_seen"]
+    READER["reader.py : functions<br/>trim(page, fields), low only<br/>condense(page, fields, llm)<br/>keep_verbatim(quotes, page)"]
+    LEDGER["ledger.py : class Ledger<br/>admit(call), charge_llm, charge_linkup<br/>left, near_limit, must_stop, reserve"]
+    TRACE["trace.py : class Tracer<br/>emit(kind, fields)"]
 
-    agent --> config
-    agent --> ledger
-    agent --> tools
-    agent --> llm
-    agent --> prompts
-    agent --> gate
-    agent --> verify
-    agent --> shape
-    agent --> table
-    table --> tools
-    table --> llm
-    table --> verify
-    tools --> ledger
-    tools --> linkup
-    tools --> pages
-    tools --> reader
-    reader --> llm
-    reader --> verify
-    gate --> pages
-    verify --> pages
-    llm --> ledger
-    llm --> trace
-    tools --> trace
+    ENTRY -->|"run(params, on_event)"| AGENT
+    AGENT -->|"tier_for, table_cap"| CONFIG
+    AGENT -->|"fill_table, when input.data"| TABLE
+    AGENT -->|"check_submission"| GATE
+    AGENT -->|"verify_submission"| VERIFY
+    AGENT -->|"build_result"| SHAPE
+    AGENT -->|"message text"| PROMPTS
+    AGENT -->|"execute_all"| TOOLS
+    AGENT -->|"turn"| LLM
+    TABLE -->|"execute_all"| TOOLS
+    TABLE -->|"turn, Haiku extraction"| LLM
+    TOOLS -->|"admit, charge_linkup"| LEDGER
+    TOOLS -->|"search, fetch"| LINKUP
+    TOOLS -->|"put, get, mark_seen"| PAGES
+    TOOLS -->|"trim or condense"| READER
+    TOOLS -->|"tool_call, trim events"| TRACE
+    READER -->|"turn, Haiku, medium and high"| LLM
+    READER -->|"quote_on_page"| VERIFY
+    VERIFY -->|"was_seen, get"| PAGES
+    GATE -->|"source checks"| PAGES
+    LLM -->|"charge_llm, reserve check"| LEDGER
+    LLM -->|"llm_call events"| TRACE
 ```
 
 `RunContext` (in `agent`) carries one run's state: `params`, `tier`, `ledger`, `store` (PageStore), `tracer`, `llm`, `linkup`, and the loop flags `queries_tried`, `dated_search_done`, `pushbacks_used`, `nudged`, `repaired`. The table path makes one `RunContext` per table, so rows share the ledger and the page store.
