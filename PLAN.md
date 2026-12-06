@@ -16,7 +16,7 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 ## 3. Decisions
 - [x] Decisions 1-23 committed on master
 - [x] Decisions 24-26 (storage, Set B mix, judging) on design/storage-and-set-b
-- [ ] Section 6 (Opus/Sonnet orchestration) in the main CLAUDE.md
+- [x ] Section 6 (Opus/Sonnet orchestration) in the main CLAUDE.md
 - [x] Decisions 24-26 added to DECISIONS.md; 23 marked accepted
 - Notes: no backdated commits. Commits go under the personal account, with Claude co-author trailers removed (attribution off in .claude/settings.json).
 
