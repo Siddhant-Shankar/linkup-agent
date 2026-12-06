@@ -52,13 +52,16 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - [ ] Medium and high effort tiers
 - [x] Batched table filling (target: 20 rows for $0.05 or less): 19 of 20 rows right, none wrong, $0.0441 (decision 30, results/m5_table_low_v3.json). Builder subagents wrote the row ledgers, table results and table stages from Opus briefs; Opus wrote the table spec, the batch prompt, the waves fix and the scorer
 - [x] Postgres storage per decision 24: `lagent run/task/batch` also write each run to Postgres when DATABASE_URL is set (lagent/db/store.py); without it, JSONL traces only (the JSONL copy of the tables is not built)
-- [ ] Tag v1-frozen
+- [ ] Tag v1-frozen: the Set A sweep ran on commit 51e6517, so run `git tag v1-frozen 51e6517` (skipped while Sidhant was away: .claude/settings.json is invalid JSON, so it would likely have asked for approval)
 - Notes: build in Claude Code on the laptop (the cloud can't reach Linkup). Opus orchestrates, Sonnet subagents do bounded work.
 
 ## 8. Benchmark runs
-- [ ] Exa API key in .env, plus about $37 of credit (second account or ask the hiring manager)
+- [x] Two Exa API keys in .env, about $19 of credit before the Set A sweep; the runner switches keys when one runs out
 - [x] Benchmark runner, Exa client, scorer and blind judge (decision 32); dry run on Set A tasks 1, 2, 29 at low (+ task 1 at medium), all stages working (results/bench/dryrun-2026-12-06)
-- [ ] Set A and Set B, both agents, low/medium/high (needs v1-frozen, Set B frozen, and Sidhant's go-ahead: worst case about $37.50 for Set A alone)
+- [x] Set A, both agents: low on 30 tasks, medium on 10, high on 3; 86 of 86 runs completed, Exa $3.25, ours $0.86. At low Exa got 53 of 55 fields, ours 46, at about half the cost per correct task (results/bench/setA-v1, read NOTES.md first)
+- [ ] Our citation check removed 8 right answers on Set A (6 at low, 2 at medium): decide whether to fix it as a new version before Set B
+- [ ] The scorer's cited-page check depends on how a value is written and favours us: fix or hand-check before quoting citation precision or calibration
+- [ ] Set B, both agents, low/medium/high (needs the Set B freeze and Sidhant's go-ahead)
 - [x] Measure Exa latency through the API (the connector hid it): about 13 s at low and medium on short lookups (dry run)
 
 ## 9. Scoring and analysis
