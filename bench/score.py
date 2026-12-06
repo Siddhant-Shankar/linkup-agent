@@ -140,6 +140,28 @@ def _equal(value: Any, acc: str) -> bool:
     return dv is not None and da is not None and dv == da
 
 
+# Funding rounds (B07, B08): amount and month, a month either way (decision 25). The rule is in those
+# tasks' notes, written before any run.
+ROUND_COLUMN = "latest_round"
+ROUND_NOTE = "The month may differ from the key's by one month either way."
+_MONEY = re.compile(r"([$€£])\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|b|million|mn|m)\b", re.I)
+_ROUND_MONTH = re.compile(r"\b(20\d\d)-(0[1-9]|1[0-2])\b")
+_SERIES = re.compile(r"\bseries\s+([a-z])\b", re.I)
+
+
+def _round_parts(v: Any) -> tuple[set, list[int], set]:
+    """({(currency, amount)}, [months counted from year 0], {series letters})."""
+    s = str(v)
+    money = {(c, Decimal(n.replace(",", "")) * _MULT[u.lower()]) for c, n, u in _MONEY.findall(s)}
+    return money, [int(y) * 12 + int(m) for y, m in _ROUND_MONTH.findall(s)], {x.lower() for x in _SERIES.findall(s)}
+
+
+def same_round(value: Any, gold: Any) -> bool:
+    """The same amount and series letter, at most one month apart. Anything less clear goes to the judge."""
+    (vm, vd, vs), (gm, gd, gs) = _round_parts(value), _round_parts(gold)
+    return bool(vm and vd and gd) and vm <= gm and vs == gs and all(abs(d - gd[0]) <= 1 for d in vd)
+
+
 def rule_score(field: GoldField, value: Any) -> tuple[float | None, str]:
     """(score, reason). None means: send to the judge."""
     if field.kind == "rubric":
@@ -159,6 +181,8 @@ def rule_score(field: GoldField, value: Any) -> tuple[float | None, str]:
     accept = (field.meta or {}).get("accept")
     if any(_equal(value, a) for a in accepted_values(gold, accept)):
         return 1.0, "match"
+    if field.column == ROUND_COLUMN and same_round(value, gold):
+        return 1.0, "same round, within a month"
     if not accept:
         g_date = parse_date(gold) if isinstance(gold, str) and re.match(r"^\s*\d{4}-\d", gold) else None
         g_num = parse_number(gold)
@@ -293,7 +317,8 @@ def _judge_result(f: GoldField, task: Task, res: dict) -> dict:
 def _accept_text(f: GoldField) -> str | None:
     """What the judge reads beside the key: accepted alternatives, then Set A's task notes."""
     m = f.meta or {}
-    return "\n".join(x for x in (m.get("accept"), m.get("notes")) if x) or None
+    tolerance = ROUND_NOTE if f.column == ROUND_COLUMN else None
+    return "\n".join(x for x in (m.get("accept"), m.get("notes"), tolerance) if x) or None
 
 
 def _item_key(f: GoldField, task: Task) -> str:

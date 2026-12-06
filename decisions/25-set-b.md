@@ -38,6 +38,8 @@ Each change follows a finding in `02-probes/README.md`.
 - 5 low-confidence cells are marked `disputed`, as the freeze rule below requires.
 - **Sweep (Sidhant):** low and medium on all 30 tasks, high on B25-B30 only. This departs from decision 12 (every task at every effort), because all three levels would cost $18.75 on Exa and about $15.50 of credit is left.
 
+**Funding rounds allow a month either way (Sidhant, 2026-12-06).** The notes of B07 and B08 say `latest_round` is scored on amount and month, ± 1 month. They were written before the freeze, but the scorer didn't apply them. Now code does, the same way for both agents: the same amount and series letter within one month is right, and the judge gets the same rule for answers the code can't settle. It was added while the sweep was running and before any Set B answer was scored. The frozen tasks didn't change.
+
 ## Status on 2026-12-05
 
 **Only 6 of the 30 tasks are drafted: B13-B18.** The other 24 are being finished in a separate session from [bench/SET_B_HANDOFF.md](../bench/SET_B_HANDOFF.md). Seven Sonnet subagents researched the gold answers from one shared brief (CLAUDE.md section 6). Anthropic's safety filter stopped six of them partway through, on a false "reasoning extraction" flag, so B01-B12 and B19-B30 have no gold answers yet. The mix above is the plan for them. The handoff carries a reworded brief.

@@ -453,3 +453,23 @@ def test_every_set_b_cell_finds_its_notes_and_dropped_cells_are_not_scored():
     assert S.rule_score(dimon, "2005-12-31")[0] is None          # in the accept note: the judge decides
     ermotti = tasks["B03"]["rows[UBS Group].ceo_since"]
     assert S.rule_score(ermotti, "2023-04")[0] == 1.0 and S.rule_score(ermotti, "2011")[0] is None
+
+
+def test_funding_rounds_allow_a_month_either_way():
+    from bench.model import load_set_a, load_set_b
+    b = {t.id: {f.row_key: f for f in S.flatten_gold(t) if f.column == "latest_round"} for t in load_set_b()}
+    assert {k for k, v in b.items() if v} == {"B07", "B08"}
+    modal, mollie, supabase = b["B07"]["Modal"], b["B08"]["Mollie"], b["B07"]["Supabase"]   # 2026-10, 2021-06, 2026-10
+    for ok in ("Series D, $750M, 2026-09", "Series D, $750 million, 2026-11", "Series D, $750M, 2026-10-14"):
+        assert S.rule_score(modal, ok)[0] == 1.0
+    assert S.rule_score(mollie, "Series C, \u20ac665M, 2021-07")[0] == 1.0          # either currency in the key
+    assert S.rule_score(supabase, "$150M, 2026-09")[0] == 1.0
+    # Two months out, another amount, another series or no date: never settled by this rule.
+    for other in ("Series D, $750M, 2026-08", "Series C, $355M, 2026-10", "Series C, $750M, 2026-10", "Series D, $750M",
+                  "Series D, $750M at a $15.75B valuation, 2026-10"):
+        assert S.rule_score(modal, other)[0] is None
+    assert S._accept_text(modal).endswith(S.ROUND_NOTE)
+    # Year ends count as one month; Set A is untouched.
+    assert S.same_round("Series D, $250M, 2025-12", b["B07"]["Decagon"].gold)
+    assert all(f.column is None and S.ROUND_NOTE not in (S._accept_text(f) or "")
+               for t in load_set_a() for f in S.flatten_gold(t))
