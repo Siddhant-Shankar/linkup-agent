@@ -1,36 +1,29 @@
-# Handoff: M0 in progress on build/m0-m2
+# Handoff: M0 to M4 done on build/m0-m2
 
-Written 2026-12-06 at the end of the session that started M0 to M2. The next session picks up from here.
+Written 2026-12-06 at the end of the session that built M0 to M4. The next session picks up from here.
 
-**Why the session stopped:** two Sonnet subagents (`reader.trim` and `verify.py`) were stopped by Anthropic's safeguards (`reasoning_extraction`). Request IDs: `req_011Chk4Z8MUpxbyjsp2VQK5h` and `req_011Chk4ZNNbPSo6epXarQhPB`. Neither brief asked for internal reasoning. The likely trigger is wording such as "report back … with the reason", or the mention of session transcripts. In new briefs, ask only for the code, the test output and a list of changes to the spec.
+## Where things stand
 
-## State of each piece
+- M0 to M4 pass their "done when" tests; each milestone's commit message has the output. PLAN.md and BUILD.md are ticked.
+- `uv run pytest -q`: 127 passed, no network.
+- API spend in this session: $0.59 (sum of every trace in `traces/`).
+- Decision 28 records the four details from the last handoff.
+- Not started, by instruction: M5 (cheap tables), Alembic migrations, tag `v1-frozen`.
 
-| Piece | State |
-|---|---|
-| Branch `build/m0-m2`, `pyproject.toml`, `uv.lock`, `.python-version` (3.12), `README.md` stub, `.gitignore` (`traces/tmp/`) | Done |
-| `src/lagent/types.py` (shared types), `src/lagent/pages.py` (PageStore) | Written by Opus; not tested yet |
-| `src/lagent/trace.py`, `src/lagent/recorder.py`, `tests/test_trace.py` | Written by a Sonnet subagent; 10 tests pass. **Not reviewed yet**: the subagent sent no report |
-| `src/lagent/linkup.py` (async Linkup client) | Not written: the subagent finished without producing it |
-| `src/lagent/reader.py` (`trim`), `src/lagent/verify.py` | Not written: stopped by the safeguards |
-| `config`, `ledger`, `llm`, `prompts`, `tools`, `gate`, `agent`, `cli` | Not started |
+## Open items for Sidhant
 
-Nothing in PLAN.md is ticked for M0 yet. The M0 "done when" (`uv run lagent ping`) needs `linkup.py` and `cli.py`.
+1. **M4 cost target missed.** Job changes at low are 11 of 11 right but cost a median $0.0122 against $0.01: the T4 dated search (decision 27) adds a second search to every "current" task. One option is in PLAN.md; it changes decision 27, so it's your call.
+2. **Offline tests for `agent.py` are missing.** The builder subagent that was writing them was stopped by Anthropic's safeguards (`reasoning_extraction`, request `req_011Chk6NhRFUKttqnAsuiw4C`), the third such stop across sessions. The loop is covered by the live runs only. Briefs so far asked only for code, test output and changes from spec; the trigger is still unclear.
+3. **`.claude/builder.md` is not registered as an agent type.** Claude Code reads agent definitions from `.claude/agents/`. Builders ran as `general-purpose` on Sonnet with its instructions in each brief. Moving the file to `.claude/agents/builder.md` would make `builder` launchable by name.
 
-## Decisions made in this session
+## Things found while building (worth knowing)
 
-1. **Python is pinned to 3.12,** as BUILD.md says, though 3.14 is installed. The Docker image will be 3.12. uv installed 3.12.15. The anthropic SDK is 2.17 and uses `httpx2`; our Linkup client uses `httpx` separately.
-2. **Linkup's search filters were checked live:** `maxResults`, `fromDate` and `includeDomains` work, and results carry `publishedAt`. The T4 dated-search check can rely on them.
-3. **New citation status `value_not_in_quote`,** added to decision 24's four values in `types.CitationStatus`. A quote that is on the page but doesn't contain the number is a different failure from a quote that isn't there. No migrations exist yet, so it costs nothing.
-4. **Quotes may cite search snippets, not only fetched pages.** `PageStore.text_for(url)` returns the fetched page, else the stored snippet. At low effort there are only 2 fetches, and most probe answers came straight from search results.
-
-## Planned, not built yet
-
-1. **Search snippets shown at 1,200 characters,** not BUILD.md's 400, because 1,200 is what scored 28 of 30 in the probe.
-2. **Low effort gets 4 model turns,** not 3, so the not-found push-back (decision 27, T7) has a turn to use.
+- Anthropic's strict tool schemas allow at most 16 nullable parameters per request, across all tools. Only answer values are nullable now; other optional inputs use "" or []. `submit_answer` drops `strict` above 16 fields. A test guards every Set A and probe task.
+- Exa's response shape was taken from its OpenAPI spec (`AgentRun`), not guessed. Exa's grounding carries no quotes, so ours sit in a top-level `citations` map beside it.
+- The verifier now also rejects quotes that are too short for fuzzy matching, fuzzy matches that change a number, and quotes that don't contain the value's words.
 
 ## Next steps
 
-1. Review `trace.py` and `recorder.py` against the spec in this handoff's sibling docs (`docs/diagrams/agent-loop.md`, BUILD.md M1).
-2. Build `linkup.py`, `reader.trim` and `verify.py`, then the core loop and the CLI, following `docs/diagrams/agent-loop.md`.
-3. Finish M0 (`lagent ping`), M1 (tasks 1, 13, 29) and M2 (verifier tests plus the 10 unanswerable tasks). Tick PLAN.md as each lands.
+1. Sidhant's calls on the open items above.
+2. M5: batched tables under the table cap (`config.table_cap`), per BUILD.md and decision 27 T5. `Ledger.child()` for row contexts is not built yet.
+3. Then M6: freeze and tag `v1-frozen`.

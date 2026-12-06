@@ -11,7 +11,7 @@ Package `src/lagent/`. **Each box is one Python file.** Its first line says whet
 ```mermaid
 flowchart TD
     ENTRY["cli.py / bench runner"]
-    AGENT["agent.py : functions<br/>run(params, on_event)<br/>answer_question(ctx)<br/>loop(ctx, messages)<br/>dataclass RunContext"]
+    AGENT["agent.py : functions<br/>run(params, on_event)<br/>answer_question(ctx)<br/>loop(ctx)<br/>(RunContext, LoopState in context.py)"]
     CONFIG["config.py : dataclass Tier<br/>TIERS, tier_for(effort)<br/>table_cap(effort)"]
     TABLE["table.py : functions<br/>fill_table(ctx)<br/>chunk_rows(rows, size=5)<br/>batch_chunk(chunk, ctx)<br/>gap_list(cells)<br/>fill_row_gaps(gap, ctx)"]
     GATE["gate.py : functions<br/>check_submission(sub, state, tier)"]
@@ -50,7 +50,7 @@ flowchart TD
     LLM -->|"llm_call events"| TRACE
 ```
 
-`RunContext` (in `agent`) carries one run's state: `params`, `tier`, `ledger`, `store` (PageStore), `tracer`, `llm`, `linkup`, and the loop flags `queries_tried`, `dated_search_done`, `pushbacks_used`, `nudged`, `repaired`. The table path makes one `RunContext` per table, so rows share the ledger and the page store.
+`RunContext` (in `context.py`, so tools, gate and agent can share it without import cycles) carries one run's state: `params`, `tier`, `ledger`, `store` (PageStore), `tracer`, `llm`, `linkup`, and the loop flags `queries_tried`, `dated_search_done`, `pushbacks_used`, `nudged`, `repaired`. The table path makes one `RunContext` per table, so rows share the ledger and the page store.
 
 Trace event kinds: `llm_call`, `tool_call`, `budget`, `trim`, `reader`, `gate`, `verify`. The `trim` event (T2) records what `reader.trim` cut from a page at low effort, so a fact lost in the cut shows up as a reading error in the disagreement labels (decision 15).
 
