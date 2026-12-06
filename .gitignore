@@ -59,3 +59,6 @@ desktop.ini
 
 # --- Traces: run traces are committed; scratch runs are not ---
 traces/tmp/
+
+# benchmark: cached page text for the citation check (decision 24: the repo keeps excerpts, not full pages)
+results/bench/.page_cache/
