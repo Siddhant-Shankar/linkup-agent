@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import statistics
 import sys
 from pathlib import Path
@@ -87,16 +88,32 @@ def format_result(result: dict) -> str:
     return "\n".join(lines)
 
 
-async def run_one(params: RunParams, out_dir: Path, cap: str | None = None) -> dict:
+async def run_one(params: RunParams, out_dir: Path, cap: str | None = None, db=None) -> dict:
     from decimal import Decimal
 
     from . import agent
-    from .recorder import JsonlRecorder
+    from .recorder import JsonlRecorder, MultiSink
 
     with JsonlRecorder(out_dir) as rec:
+        sink = MultiSink(rec, db) if db is not None else rec
         if cap is None:
-            return await agent.run(params, on_event=rec)
-        return await agent.run(params, on_event=rec, cap=Decimal(cap))
+            result = await agent.run(params, on_event=sink)
+        else:
+            result = await agent.run(params, on_event=sink, cap=Decimal(cap))
+    if db is not None:
+        run_uuid = db.record(result)
+        if run_uuid is not None:
+            print(f"db: recorded run {run_uuid}")
+    return result
+
+
+def _db_recorder():
+    """A DbRecorder when DATABASE_URL is set (environment or .env), else None."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        return None
+    from .db.store import DbRecorder, agent_version
+    return DbRecorder(url, origin="cli", agent_version=agent_version())
 
 
 def _load_env() -> None:
@@ -135,6 +152,15 @@ async def _ping() -> int:
 
 
 async def _batch(a, tasks: list[dict]) -> int:
+    db = _db_recorder()
+    try:
+        return await _batch_run(a, tasks, db)
+    finally:
+        if db is not None:
+            db.close()
+
+
+async def _batch_run(a, tasks: list[dict], db) -> int:
     sem = asyncio.Semaphore(a.concurrency)
     out_path = Path(a.out) if a.out else None
     if out_path:
@@ -144,7 +170,7 @@ async def _batch(a, tasks: list[dict]) -> int:
     async def one(t: dict) -> None:
         async with sem:
             try:
-                res = await run_one(params_for_task(t, a.effort), Path(a.out_dir))
+                res = await run_one(params_for_task(t, a.effort), Path(a.out_dir), db=db)
             except Exception as exc:  # keep the batch going
                 print(f"task {t['id']} failed: {type(exc).__name__}: {exc}")
                 return
@@ -175,6 +201,16 @@ def _finish(result: dict, as_json: bool) -> int:
     if as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "completed" else 1
+
+
+def _run_single(params: RunParams, a) -> int:
+    db = _db_recorder()
+    try:
+        result = asyncio.run(run_one(params, Path(a.out_dir), a.cap, db=db))
+    finally:
+        if db is not None:
+            db.close()
+    return _finish(result, a.json)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -222,13 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             fields = [f.strip() for f in (a.fields or "").split(",") if f.strip()]
             params = RunParams(a.query, Effort(a.effort or "low"),
                                schema_from_fields(fields) if fields else None)
-        return _finish(asyncio.run(run_one(params, Path(a.out_dir), a.cap)), a.json)
+        return _run_single(params, a)
     if a.cmd == "task":
         try:
             task = load_task(a.set, a.id)
         except KeyError as exc:
             ap.error(str(exc.args[0]))
-        return _finish(asyncio.run(run_one(params_for_task(task, a.effort), Path(a.out_dir), a.cap)), a.json)
+        return _run_single(params_for_task(task, a.effort), a)
     if a.cmd == "batch":
         tasks = load_tasks(a.set)
         if a.ids:
