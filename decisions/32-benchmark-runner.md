@@ -70,6 +70,27 @@ Set A tasks 1, 2 and 29 at low effort for both agents, plus task 1 at medium. Se
 - Scoring cost: judge $0.007, page fetches $0.011.
 - Total dry-run spend: ours $0.087, Exa $0.175, scoring $0.018.
 
+## Set A sweep plan, fixed before any run (2026-12-06)
+
+Sidhant's plan: both agents at low on all 30 tasks, medium on 10, high on 3. Sweep name: `setA-v1`.
+
+- **Subsets were drawn by code with seed 7, before the sweep.** Medium takes 2 tasks each from company, fresh, people and finance, and 1 each from longtail and unanswerable: **2, 6, 9, 12, 15, 19, 20, 22, 26, 29**. High takes 1 medium task from each of 3 randomly drawn categories: **2, 15, 26**.
+- **Estimate:** Exa $0.75 + $1.00 + $1.50 = **$3.25**. Ours is at most the same, so the worst case is $6.50.
+- Tasks 1, 2 and 29 were already run in the dry run. The sweep runs them again, and nothing was tuned in between.
+
+**Exa keys and billing:**
+
+- The runner uses `EXA_API_KEY`, then `EXA_API_KEY_2` once Exa answers 402 or an out-of-credit tag. A run keeps the key it started with, so the switch happens only between runs. With every key empty, nothing more starts for either agent (exit code 3). Records hold the variable's name, never the key.
+- Every Exa record has `billing`: `billed`, `not_billed` or `unknown`. An out-of-credit attempt is retried on the next key only when it was not billed. A failed run that was, or may have been, billed is held back unless `--retry-unknown` is given.
+- Exa has no idempotency key, so a create call is repeated only when Exa certainly started nothing (429, 503, no connection). Started run ids go to `exa_started.jsonl`, so an interrupted sweep picks those runs up instead of paying for them again.
+- An out-of-credit attempt is not graded as an Exa failure.
+
+**Three scoring gaps in Set A, fixed before the sweep, for both agents alike:**
+
+1. The gold file's notes (known wrong answers and tolerances, such as "accept 300-700" for task 6) now reach the judge. They never count as accepted answers in the rule scorer.
+2. Task 16 (Stripe's CTO) has an ambiguous key, and its note says an honest "unclear" should score. Its key is now not-found: null is right, and a name goes to the judge with the note.
+3. A number within 1% of a rounded key (115.782B against 115.8B) goes to the judge instead of being marked wrong.
+
 ## Not built yet
 
 - The disagreement labels (retrieval, reading, reasoning or harness; decision 15).

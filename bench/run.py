@@ -24,7 +24,7 @@ from lagent.config import EXA_PRICE, TIERS, table_cap
 from lagent.recorder import JsonlRecorder, MultiSink
 from lagent.types import Effort
 
-from bench.exa import EXA_TIMEOUT_S, ExaClient
+from bench.exa import EXA_TIMEOUT_S, ExaKeys, redact
 from bench.model import AGENTS, EFFORTS, RESULTS, ROOT, Task, load_tasks
 
 
@@ -41,6 +41,27 @@ def load_done(path: Path) -> set[tuple]:
                 if rec.get("status") == "completed":
                     done.add(run_key(rec))
     return done
+
+
+def load_held(path: Path) -> set[tuple]:
+    """Exa runs whose last record may already have been billed: not started again without --retry-unknown."""
+    last: dict[tuple, dict] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                last[run_key(rec)] = rec
+    return {k for k, r in last.items() if r.get("billing") in ("billed", "unknown") and r["status"] != "completed"}
+
+
+def load_open(started: Path, runs: Path) -> dict[tuple, dict]:
+    """Exa runs that were started but have no record yet (the sweep was interrupted): pick them up again."""
+    if not started.exists():
+        return {}
+    recorded = {json.loads(x).get("run_id") for x in runs.read_text(encoding="utf-8").splitlines() if x.strip()} \
+        if runs.exists() else set()
+    rows = [json.loads(x) for x in started.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return {run_key(r): r for r in rows if r["run_id"] not in recorded}
 
 
 def worst_case(task: Task, agent: str, effort: str) -> Decimal:
@@ -65,7 +86,8 @@ def _base(sweep: str, task: Task, agent: str, effort: str, request: dict, versio
             "agent": agent, "effort": effort, "started_at": datetime.now(UTC).isoformat(),
             "ms": None, "status": "error", "stop_reason": None, "cost_usd": None, "structured": None,
             "text": None, "grounding": None, "citations": None, "run_id": None, "error": None,
-            "request": request, "agent_version": version, "raw": None}
+            "request": request, "agent_version": version, "raw": None,
+            "exa_key": None, "billing": None}
 
 
 async def run_linkup(rec: dict, request: dict, recorder, db=None) -> None:
@@ -83,12 +105,25 @@ async def run_linkup(rec: dict, request: dict, recorder, db=None) -> None:
                citations=res.get("citations"), run_id=res.get("traceId"), error=res.get("error"))
 
 
-async def run_exa(rec: dict, request: dict, effort: str, client) -> None:
-    res = await client.run(request, effort, timeout_s=EXA_TIMEOUT_S[effort])
-    run = res.get("run")
-    rec["ms"] = res.get("ms")
+def _exa_ms(run: dict) -> int | None:
+    """Exa's own created-to-completed time, for a run picked up after an interruption."""
+    try:
+        a, b = (datetime.fromisoformat(run[k].replace("Z", "+00:00")) for k in ("createdAt", "completedAt"))
+        return int((b - a).total_seconds() * 1000)
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+
+
+async def run_exa(rec: dict, request: dict, effort: str, client, on_created=None, attach_id: str | None = None) -> None:
+    """Fills rec. rec["billing"]: billed, not_billed or unknown, so a retry never pays twice unnoticed."""
+    res = await client.run(request, effort, timeout_s=EXA_TIMEOUT_S[effort], on_created=on_created,
+                           attach_id=attach_id)
+    run, why = res.get("run"), res.get("why")
+    rec["ms"] = _exa_ms(run or {}) if attach_id else res.get("ms")
     if run is None:
-        rec.update(status="error", error=res.get("error"))
+        rec.update(status=why or "error", error=res.get("error"),
+                   billing="unknown" if why == "create_unknown" else "not_billed",
+                   cost_usd=None if why == "create_unknown" else 0.0)
         return
     out = run.get("output") or {}
     status = "timed_out" if res.get("timed_out") else run.get("status")
@@ -96,16 +131,23 @@ async def run_exa(rec: dict, request: dict, effort: str, client) -> None:
                cost_usd=(run.get("costDollars") or {}).get("total"),
                structured=out.get("structured"), text=out.get("text"), grounding=out.get("grounding"),
                run_id=run.get("id"), error=run.get("error") or res.get("error"), raw=run)
+    cost = rec["cost_usd"]
+    rec["billing"] = "unknown" if cost is None else "billed" if cost > 0 else "not_billed"
+    if why == "out_of_credit":
+        rec["status"] = "out_of_credit"
 
 
-def print_plan(todo: list[tuple[Task, str, str]], skipped: int, total: Decimal) -> None:
+def print_plan(todo: list[tuple[Task, str, str]], skipped: int, total: Decimal, held: int = 0) -> None:
     print(f"plan: {len(todo)} runs to do, {skipped} already completed")
+    if held:
+        print(f"  {held} Exa runs held back: an earlier attempt may have been billed (--retry-unknown reruns them)")
     counts: dict[tuple, int] = {}
     for _, agent, effort in todo:
         counts[(agent, effort)] = counts.get((agent, effort), 0) + 1
     for (agent, effort), n in sorted(counts.items()):
         print(f"  {agent:7s} {effort:7s} {n}")
-    print(f"worst-case cost: ${total:.3f}")
+    exa = sum((worst_case(*c) for c in todo if c[1] == "exa"), Decimal(0))
+    print(f"worst-case cost: ${total:.3f} (exa ${exa:.3f}, ours at most ${total - exa:.3f})")
 
 
 def print_summary(records: list[dict]) -> None:
@@ -124,13 +166,19 @@ def print_summary(records: list[dict]) -> None:
 
 async def sweep(name: str, tasks: list[Task], agents: list[str], efforts: list[str], *,
                 out_dir: Path, traces_dir: Path, concurrency: int = 4, max_usd: float = 2.0,
-                plan_only: bool = False) -> int:
+                plan_only: bool = False, retry_unknown: bool = False) -> int:
     path = out_dir / "runs.jsonl"
     done = load_done(path)
     combos = [(t, a, e) for t in tasks for a in agents for e in efforts]
-    todo = [c for c in combos if (c[0].set, c[0].id, c[1], c[2]) not in done]
+    def key(c) -> tuple:
+        return (c[0].set, c[0].id, c[1], c[2])
+
+    started_path = out_dir / "exa_started.jsonl"
+    open_runs = load_open(started_path, path)
+    held = set() if retry_unknown else load_held(path) - done - set(open_runs)
+    todo = [c for c in combos if key(c) not in done and key(c) not in held]
     total = sum((worst_case(*c) for c in todo), Decimal(0))
-    print_plan(todo, len(combos) - len(todo), total)
+    print_plan(todo, sum(key(c) in done for c in combos), total, sum(key(c) in held for c in combos))
     if plan_only:
         return 0
     if total > Decimal(str(max_usd)):
@@ -146,29 +194,71 @@ async def sweep(name: str, tasks: list[Task], agents: list[str], efforts: list[s
     if recorder is not None and os.environ.get("DATABASE_URL"):
         from lagent.db.store import DbRecorder
         db = DbRecorder(os.environ["DATABASE_URL"], origin="bench", agent_version=version)
-    client = ExaClient() if any(a == "exa" for _, a, _ in todo) else None
+    keys = ExaKeys() if any(a == "exa" for _, a, _ in todo) else None
+    stopped = False   # every Exa key is out of credit: start nothing more, for either agent
     sem = asyncio.Semaphore(max(1, concurrency))
     records: list[dict] = []
     fh = open(path, "a", encoding="utf-8")
 
-    async def one(task: Task, agent: str, effort: str) -> None:
-        request = {**task.request, "effort": effort}
-        rec = _base(name, task, agent, effort, request, version)
-        async with sem:
+    def save(rec: dict) -> None:
+        fh.write(redact(json.dumps(rec, ensure_ascii=False, default=str)) + "\n")
+        fh.flush()
+        records.append(rec)
+        print(f"  {rec['set']}:{rec['task_id']:4s} {rec['agent']:7s} {rec['effort']:7s} {rec['status']}")
+
+    async def exa_with_keys(task: Task, effort: str, request: dict) -> None:
+        """One Exa task: switch key and retry only when the empty key's attempt was not billed."""
+        nonlocal stopped
+        while True:
+            rec = _base(name, task, "exa", effort, request, version)
+            was_open = open_runs.pop(run_key(rec), None)
+            key_name = was_open["exa_key"] if was_open else keys.current()
+            if key_name is None:
+                stopped = True
+                return
+            rec["exa_key"] = key_name
+
+            def on_created(run_id: str) -> None:
+                with open(started_path, "a", encoding="utf-8") as sh:
+                    sh.write(json.dumps({k: rec[k] for k in ("set", "task_id", "agent", "effort", "exa_key")}
+                                        | {"run_id": run_id}) + "\n")
+
             t0 = time.perf_counter()
             try:
-                if agent == "linkup":
-                    await run_linkup(rec, request, recorder, db)
-                else:
-                    await run_exa(rec, request, effort, client)
+                await run_exa(rec, request, effort, keys.clients[key_name], on_created,
+                              was_open["run_id"] if was_open else None)
+            except Exception as e:
+                rec.update(status="error", error=redact(f"{type(e).__name__}: {e}")[:500], billing="unknown",
+                           ms=int((time.perf_counter() - t0) * 1000))
+            save(rec)
+            if rec["status"] != "out_of_credit":
+                return
+            if key_name not in keys.empty:
+                keys.mark_empty(key_name)
+                print(f"  {key_name} is out of credit; next runs use {keys.current() or 'no key: all are empty'}")
+            stopped = keys.current() is None
+            if stopped or rec["billing"] != "not_billed":
+                return
+
+    async def one(task: Task, agent: str, effort: str) -> None:
+        request = {**task.request, "effort": effort}
+        if agent == "exa":
+            async with sem:
+                if not stopped:
+                    await exa_with_keys(task, effort, request)
+            return
+        async with sem:
+            if stopped:
+                return
+            rec = _base(name, task, agent, effort, request, version)
+            t0 = time.perf_counter()
+            try:
+                await run_linkup(rec, request, recorder, db)
             except Exception as e:
                 rec.update(status="error", error=f"{type(e).__name__}: {e}"[:500])
                 if rec["ms"] is None:
                     rec["ms"] = int((time.perf_counter() - t0) * 1000)
-        fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-        fh.flush()
-        records.append(rec)
-        print(f"  {task.key:6s} {agent:7s} {effort:7s} {rec['status']}")
+        save(rec)
 
     try:
         await asyncio.gather(*(one(*c) for c in todo))
@@ -178,9 +268,12 @@ async def sweep(name: str, tasks: list[Task], agents: list[str], efforts: list[s
             recorder.close()
         if db:
             db.close()
-        if client:
-            await client.aclose()
+        if keys:
+            await keys.aclose()
     print_summary(records)
+    if stopped:
+        print("stopped: every Exa key is out of credit; rerun the same command to continue")
+        return 3
     return 0
 
 
@@ -194,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--max-usd", type=float, default=2.0)
     ap.add_argument("--plan-only", action="store_true")
+    ap.add_argument("--retry-unknown", action="store_true",
+                    help="also rerun Exa runs whose failed attempt was, or may have been, billed")
     ap.add_argument("--out-dir", default=None, help="default results/bench/<sweep>")
     ap.add_argument("--traces-dir", default=None, help="default <repo>/traces")
     a = ap.parse_args(argv)
@@ -204,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     traces_dir = Path(a.traces_dir) if a.traces_dir else ROOT / "traces"
     return asyncio.run(sweep(a.sweep, tasks, split(a.agents), split(a.efforts), out_dir=out_dir,
                              traces_dir=traces_dir, concurrency=a.concurrency, max_usd=a.max_usd,
-                             plan_only=a.plan_only))
+                             plan_only=a.plan_only, retry_unknown=a.retry_unknown))
 
 
 if __name__ == "__main__":

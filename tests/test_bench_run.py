@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from bench import run as brun
-from bench.exa import ExaClient
+from bench.exa import ExaClient, ExaKeys, redact
 from bench.model import Task
 
 
@@ -116,12 +116,28 @@ def _tasks():
 class FakeExa:
     fail_ids: set = set()
     calls = []
+    keys_used = []
+    credit: dict = {}      # key -> runs left; missing means unlimited
+    late_credit_cost = None   # set: the credit error comes after the run started, with this cost
 
-    def __init__(self, *a, **k):
-        pass
+    def __init__(self, key="k1", **k):
+        self.key = key
 
-    async def run(self, request, effort, *, timeout_s, poll_s=4.0):
+    async def run(self, request, effort, *, timeout_s, poll_s=4.0, on_created=None, attach_id=None):
         FakeExa.calls.append(request["query"])
+        FakeExa.keys_used.append((self.key, attach_id))
+        left = FakeExa.credit.get(self.key)
+        if left == 0 and not attach_id:
+            if FakeExa.late_credit_cost is not None:
+                run = {"id": "late", "status": "failed", "error": {"code": "NO_MORE_CREDITS"},
+                       "costDollars": {"total": FakeExa.late_credit_cost}}
+                return {"run": run, "polls": 1, "ms": 1, "timed_out": False, "error": None, "why": "out_of_credit"}
+            return {"run": None, "polls": 0, "ms": 1, "timed_out": False,
+                    "error": f"HTTP 402 for {self.key}", "why": "out_of_credit"}
+        if left:
+            FakeExa.credit[self.key] = left - 1
+        if on_created and not attach_id:
+            on_created("e1")
         if request["query"] in FakeExa.fail_ids:
             return {"run": {"id": "e1", "status": "running"}, "polls": 3, "ms": 5, "timed_out": True, "error": None}
         run = {"id": "e1", "status": "completed", "stopReason": "done", "costDollars": {"total": 0.02},
@@ -134,7 +150,12 @@ class FakeExa:
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    FakeExa.fail_ids, FakeExa.calls = set(), []
+    FakeExa.fail_ids, FakeExa.calls, FakeExa.keys_used = set(), [], []
+    FakeExa.credit, FakeExa.late_credit_cost = {}, None
+    monkeypatch.setattr(brun, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("EXA_API_KEY", "secret-one")
+    monkeypatch.setenv("EXA_API_KEY_2", "secret-two")
     lcalls = []
 
     async def fake_run(request, on_event=None, **kw):
@@ -146,7 +167,7 @@ def env(monkeypatch, tmp_path):
                 "citations": {"x": {"url": "u"}}, "traceId": "tr1", "error": None}
 
     monkeypatch.setattr(brun.lagent_agent, "run", fake_run)
-    monkeypatch.setattr(brun, "ExaClient", FakeExa)
+    monkeypatch.setattr(brun, "ExaKeys", lambda: ExaKeys(make=FakeExa))
     monkeypatch.setattr(brun, "load_tasks", lambda sets, ids=None: _tasks())
     monkeypatch.setattr(brun, "git_version", lambda: "v-test")
     out = tmp_path / "out"
@@ -168,7 +189,7 @@ def test_records_and_resume(env):
     assert len(recs) == 4
     keys = {"sweep", "set", "task_id", "category", "agent", "effort", "started_at", "ms", "status", "stop_reason",
             "cost_usd", "structured", "text", "grounding", "citations", "run_id", "error", "request",
-            "agent_version", "raw"}
+            "agent_version", "raw", "exa_key", "billing"}
     assert all(set(r) == keys for r in recs)
     lk = next(r for r in recs if r["agent"] == "linkup")
     assert lk["run_id"] == "tr1" and lk["raw"] is None and lk["citations"] == {"x": {"url": "u"}}
@@ -186,7 +207,9 @@ def test_resume_reruns_failed(env):
     assert next(r for r in _recs(env.out) if r["agent"] == "exa" and r["task_id"] == "1")["status"] == "timed_out"
     FakeExa.fail_ids = set()
     FakeExa.calls.clear()
-    env()
+    env()                       # its cost is unknown, so it is held back by default
+    assert FakeExa.calls == []
+    env("--retry-unknown")
     assert FakeExa.calls == ["q1"]
     recs = _recs(env.out)
     assert len(recs) == 5 and recs[-1]["status"] == "completed"
@@ -212,3 +235,79 @@ def test_error_recorded_and_sweep_continues(env, monkeypatch):
     bad = next(r for r in recs if r["task_id"] == "9" and r["agent"] == "linkup")
     assert bad["status"] == "error" and "kaput" in bad["error"] and bad["ms"] is not None
     assert len(recs) == 6
+
+
+# ---- credit and billing ----
+def test_create_402_is_out_of_credit_and_never_retried():
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(402, json={"requestId": "x", "error": "no credits", "tag": "NO_MORE_CREDITS"})
+
+    res = asyncio.run(_client(handler).run({"query": "q"}, "low", timeout_s=10))
+    assert res["why"] == "out_of_credit" and res["run"] is None and len(calls) == 1
+
+
+@pytest.mark.parametrize("fault", ["read_timeout", 500])
+def test_create_that_may_have_started_a_run_is_not_repeated(fault):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if fault == "read_timeout":
+            raise httpx.ReadTimeout("slow", request=req)
+        return httpx.Response(500, text="oops")
+
+    res = asyncio.run(_client(handler).run({"query": "q"}, "low", timeout_s=10))
+    assert res["why"] == "create_unknown" and len(calls) == 1
+
+
+def test_switches_key_between_runs_and_retries_the_unbilled_one(env, capsys):
+    FakeExa.credit = {"secret-one": 1}
+    assert env("--concurrency", "1") == 0
+    ex = [r for r in _recs(env.out) if r["agent"] == "exa"]
+    assert [(r["task_id"], r["status"], r["exa_key"], r["billing"]) for r in ex] == [
+        ("1", "completed", "EXA_API_KEY", "billed"),
+        ("B01", "out_of_credit", "EXA_API_KEY", "not_billed"),
+        ("B01", "completed", "EXA_API_KEY_2", "billed")]
+    files = "".join(p.read_text(encoding="utf-8") for p in env.out.parent.iterdir())
+    out = capsys.readouterr().out
+    assert "secret-" not in files + out and "EXA_API_KEY is out of credit; next runs use EXA_API_KEY_2" in out
+
+
+def test_credit_failure_that_was_billed_is_not_retried(env):
+    FakeExa.credit, FakeExa.late_credit_cost = {"secret-one": 1}, 0.01
+    assert env("--concurrency", "1") == 0
+    ex = [r for r in _recs(env.out) if r["agent"] == "exa"]
+    assert [(r["task_id"], r["status"], r["billing"]) for r in ex] == [
+        ("1", "completed", "billed"), ("B01", "out_of_credit", "billed")]
+    FakeExa.calls.clear()
+    env()
+    assert FakeExa.calls == []
+
+
+def test_both_keys_empty_stops_the_sweep(env, capsys):
+    FakeExa.credit = {"secret-one": 0, "secret-two": 0}
+    assert env("--concurrency", "1") == 3
+    recs = _recs(env.out)
+    assert [r["status"] for r in recs if r["agent"] == "exa"] == ["out_of_credit"] * 2
+    assert len(env.lcalls) == 1          # the second task never started, for either agent
+    assert "every Exa key is out of credit" in capsys.readouterr().out
+    FakeExa.credit = {}
+    assert env() == 0                    # credit added: the same command finishes the rest
+    assert sum(r["status"] == "completed" for r in _recs(env.out)) == 4
+
+
+def test_interrupted_run_is_picked_up_not_started_again(env):
+    env.out.parent.mkdir(parents=True)
+    (env.out.parent / "exa_started.jsonl").write_text(json.dumps(
+        {"set": "A", "task_id": "1", "agent": "exa", "effort": "low", "exa_key": "EXA_API_KEY_2",
+         "run_id": "lost"}) + "\n", encoding="utf-8")
+    assert env("--concurrency", "1") == 0
+    assert FakeExa.keys_used[0] == ("secret-two", "lost") and FakeExa.keys_used[1][1] is None
+
+
+def test_redact(monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "abc123")
+    assert redact("bad key abc123") == "bad key <EXA_API_KEY>"

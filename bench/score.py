@@ -170,6 +170,9 @@ def rule_score(field: GoldField, value: Any) -> tuple[float | None, str]:
                     return (0.0, f"year differs: {value}") if vd[0] != int(g_num) else (None, "date in year")
             vn = parse_number(value)
             if vn is not None:
+                # 115.782B against a key rounded to 115.8B is the judge's call, not a miss.
+                if g_num > 2999 and abs(vn - g_num) <= abs(g_num) * Decimal("0.01"):
+                    return None, "within 1%: rounding"
                 return 0.0, f"number differs: {value}"
     return None, "needs judge"
 
@@ -297,7 +300,7 @@ async def judge_sweep(judge_client, tasks_by_key: dict[str, Task], groups: dict[
         fields = {f.path: f for f in flatten_gold(task)}
         paths = sorted({p for ps in g["open"].values() for p in ps}, key=list(fields).index)
         items = [JudgeItem(id=p, kind=fields[p].kind, gold=fields[p].gold,
-                           accept=(fields[p].meta or {}).get("accept"),
+                           accept=(fields[p].meta or {}).get("accept") or (fields[p].meta or {}).get("notes"),
                            answers={a: _judge_value(fields[p].kind, vals.get(p)) for a, vals in g["agents"].items()},
                            rubric=task.rubric if fields[p].kind == "rubric" else None) for p in paths]
         agents = sorted(g["agents"])
@@ -385,6 +388,8 @@ def check_citation(value: Any, texts: list[str | None], urls: list[str]) -> tupl
 def latest_records(records: list[dict]) -> dict[tuple, dict]:
     out: dict[tuple, dict] = {}
     for r in records:
+        if r.get("status") == "out_of_credit":   # our account ran dry: not a run Exa should be graded on
+            continue
         out[(r["set"], str(r["task_id"]), r["agent"], r["effort"])] = r
     return out
 

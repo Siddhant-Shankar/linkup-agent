@@ -348,3 +348,17 @@ async def test_run_scoring_writes_files(tmp_path):
     assert json.loads((d / "summary.json").read_text(encoding="utf-8"))["sets"].keys() == summary["sets"].keys()
     scored = [json.loads(x) for x in (d / "scores.jsonl").read_text(encoding="utf-8").splitlines()]
     assert {"method", "score", "status", "answer_type", "citation", "judge_type"} <= set(scored[0])
+
+
+def test_set_a_notes_reach_the_judge_but_never_the_rule_scorer():
+    from bench.model import flatten_gold as flat, load_set_a
+    from bench.score import latest_records, rule_score as rule
+    tasks = {t.id: t for t in load_set_a()}
+    employees = flat(tasks["6"])[0]
+    assert "accept 300-700" in employees.meta["notes"] and "accept" not in employees.meta
+    cto = flat(tasks["16"])[0]                      # ambiguous: an honest null is right, a name is judged
+    assert rule(cto, None)[0] == 1.0 and rule(cto, "Rahul Patil")[0] is None
+    revenue = next(f for f in flat(tasks["10"]) if f.path == "revenue_usd")
+    assert rule(revenue, "115782000000")[0] is None and rule(revenue, "57006000000")[0] == 0.0
+    ok = {"set": "A", "task_id": "1", "agent": "exa", "effort": "low", "status": "completed"}
+    assert list(latest_records([ok, {**ok, "status": "out_of_credit"}]).values()) == [ok]

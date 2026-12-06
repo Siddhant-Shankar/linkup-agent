@@ -66,10 +66,19 @@ def load_set_a() -> list[Task]:
         for row in csv.DictReader(fh):
             fields = [f.strip() for f in row["output_fields"].split(",") if f.strip()]
             g = gold[row["id"]]
-            expected = {f: {"expected_type": "not_found" if g["gold"].get(f) is None else "sourced"} for f in fields}
+            values, meta = {}, {}
+            for f in fields:
+                v, notes = g["gold"].get(f), g.get("trap")
+                if isinstance(v, str) and v.startswith("AMBIGUOUS"):
+                    # Task 16: the gold note says an honest "unclear" scores, so the key is not-found.
+                    notes, v = f"{v}. {notes}", None
+                meta[f] = {"expected_type": "not_found" if v is None else "sourced"}
+                if notes:
+                    meta[f]["notes"] = f"About the whole task (known wrong answers and tolerances): {notes}"
+                values[f] = v
             out.append(Task(set="A", id=row["id"], category=row["category"], scoring="fields",
                             request={"query": row["task"], "outputSchema": _schema_from_fields(fields)},
-                            gold={f: g["gold"].get(f) for f in fields}, gold_meta=expected,
+                            gold=values, gold_meta=meta,
                             as_of=g.get("as_of"), trap=g.get("trap")))
     return out
 
