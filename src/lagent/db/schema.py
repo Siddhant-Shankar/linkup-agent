@@ -116,3 +116,43 @@ input_row_values = Table(
     Column("value", Text),
     UniqueConstraint("row_id", "key"),
 )
+
+# ---------------------------------------------------------------- 0003: the trace and the pages read
+
+trace_steps = Table(
+    "trace_steps", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Uuid, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("seq", Integer, nullable=False),
+    Column("kind", step_kind, nullable=False),
+    Column("model_id", SmallInteger, ForeignKey("models.id")),
+    Column("started_at", TS, nullable=False),
+    Column("duration_ms", Integer),
+    Column("cost_usd", MONEY),
+    Column("input_tokens", Integer),
+    Column("output_tokens", Integer),
+    Column("payload", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    UniqueConstraint("run_id", "seq"),
+    CheckConstraint("cost_usd IS NULL OR cost_usd >= 0", name="cost_not_negative"),
+    CheckConstraint("duration_ms IS NULL OR duration_ms >= 0", name="duration_not_negative"),
+    CheckConstraint("(input_tokens IS NULL OR input_tokens >= 0) AND "
+                    "(output_tokens IS NULL OR output_tokens >= 0)", name="tokens_not_negative"),
+)
+
+pages = Table(
+    "pages", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("url", Text, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("fetched_at", TS, nullable=False),
+    Column("text", Text, nullable=False),
+    UniqueConstraint("url", "content_hash"),
+    CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash_is_sha256"),
+)
+
+step_pages = Table(
+    "step_pages", metadata,
+    Column("step_id", BigInteger, ForeignKey("trace_steps.id", ondelete="CASCADE"), nullable=False),
+    Column("page_id", BigInteger, ForeignKey("pages.id"), nullable=False),
+    PrimaryKeyConstraint("step_id", "page_id"),
+)
