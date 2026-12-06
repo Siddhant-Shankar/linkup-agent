@@ -193,26 +193,43 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    IN(["fill_table(ctx)<br/>ctx.ledger cap = config.table_cap(effort)<br/>2x Exa's price: low 0.05, medium 0.20, high 1.00"]) --> CH["chunks = chunk_rows(rows, size=5)"]
-    CH --> BATCH["cells = gather(batch_chunk(c, ctx) for c in chunks)"]
+    IN(["fill_table(table_ctx)"]) --> TCTX["table_ctx: one RunContext for the table<br/>ledger = Ledger(cap = config.table_cap(effort))<br/>2x Exa's price: low 0.05, medium 0.20, high 1.00<br/>store, tracer, llm, linkup: shared by every row"]
+    TCTX --> CH["chunks = chunk_rows(rows, size=5)"]
+    CH --> BATCH["cells = gather(batch_chunk(c, table_ctx) for c in chunks)"]
 
-    subgraph BC["batch_chunk(chunk, ctx)"]
-        B1["tools.execute_all([search(5 entities + the columns)])"] --> B2["llm.turn(haiku, ...): fill every cell<br/>it can quote from the hits"]
+    subgraph BC["batch_chunk(chunk, table_ctx): no conversation, no loop state"]
+        B1["tools.execute_all([search(5 entities + the columns)])"] --> B2["llm.turn(haiku, ...) at every effort:<br/>fill every cell it can quote from the hits"]
         B2 --> B3["reader.keep_verbatim on each cell's quote"]
     end
     BATCH --> BC
     BC --> V1["verify.verify_field on every cell"]
 
     V1 --> GAPS["gaps = gap_list(cells)<br/>empty or failed cells,<br/>rows with the most gaps first"]
-    GAPS --> GQ{"gaps left and budget left?"}
-    GQ -->|"yes"| FILL["gather a few fill_row_gaps(gap, ctx):<br/>seed search 'entity + missing columns',<br/>then agent.loop with small caps<br/>(low: 1 search, no fetch)"]
+    GAPS --> GQ{"gaps left and<br/>table budget left?"}
+    GQ -->|"yes"| RCTX["row_ctx = dataclasses.replace(table_ctx,<br/>params = that row: entity + missing fields,<br/>state = LoopState(), its own conversation,<br/>ledger = table_ctx.ledger.child(row caps),<br/>row_index = i)"]
+    RCTX --> FILL["fill_row_gaps(gap, row_ctx), about 4 rows at a time:<br/>seed search 'entity + missing columns',<br/>then agent.loop(row_ctx) on the tier's own model<br/>(low: 1 search, no fetch)"]
     FILL --> V2["verify.verify_field on the new cells"] --> GQ
     GQ -->|"no"| NULLS["remaining cells: null,<br/>reason 'not found' or 'budget'"]
     NULLS --> OUT(["Submission with one row per input row<br/>shape.build_result reports real cost vs Exa"])
+
+    LEDGER[("table ledger<br/>admit() deducts up front:<br/>Linkup at its exact price,<br/>Claude at an estimate, settled after")] -.- B1
+    LEDGER -.- FILL
 ```
 
-- All rows share one `RunContext`, so one ledger, one page store and one seen-set. A page fetched for one row can serve another.
-- `batch_chunk` uses Haiku at every tier, because it only extracts from text already in hand. `fill_row_gaps` uses the tier's own model through `agent.loop`.
+**What a row context shares and what it owns:**
+
+| `RunContext` field | `table_ctx` | each `row_ctx` |
+|---|---|---|
+| `params` | the whole request: all rows, the schema | that row only: the entity and its missing fields |
+| `tier` | `tier_for(effort)` | the same object |
+| `ledger` | `Ledger(cap = table_cap(effort))`, the table's only budget | `table_ctx.ledger.child(row caps)`: its own search and fetch counts, every dollar charged to the table ledger |
+| `store`, `tracer`, `llm`, `linkup` | created once | the same objects, by reference |
+| `state` | unused: the batch stage has no conversation | a fresh `LoopState()`: its own messages, queries tried, nudge and push-back flags |
+| `row_index` | `None` | `i`; every trace event carries it, so each cell maps to `field_answers.row_id` |
+
+- A page fetched for one row is already in the shared store for the next, and its URL counts as seen for the verifier.
+- `batch_chunk` uses Haiku at every effort, because it only extracts from text already in hand. The gap stage uses the tier's own model through `agent.loop`.
+- **Rows run in parallel, so `admit()` deducts before the call, not after.** A Linkup call deducts its exact price at once. A Claude call deducts an estimate, and the difference is settled when `usage` comes back. Two rows can't both spend the last $0.005.
 - Real cost is always reported against Exa's price for the same table, under or over.
 
 ## 6. What ends a run

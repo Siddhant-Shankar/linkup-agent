@@ -55,6 +55,9 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
   - All rows share one ledger, one page store and one seen-set.
 - **Table cap (Sidhant):** one cap for the whole table, **2 times Exa's price at the same effort: low $0.05, medium $0.20, high $1.00.** This replaces decision 2's per-row budget. If Exa turns out to charge tables by row count, the cap scales the same way.
 - **Real cost is always reported** against Exa's price for the same table, under the cap or not.
+- **Batch extraction uses Haiku at every effort (Sidhant).** It only extracts from search results already in hand. The gap stage uses the tier's own model, so the stronger model is spent where the batch stage missed.
+- **Contexts:** one `RunContext` per table holds the table ledger, the page store, the tracer and the clients. Each gap-stage row gets a copy (`dataclasses.replace`) with its own params, its own `LoopState` and a child ledger that applies the row's caps but charges every dollar to the table ledger. Every trace event carries `row_index`.
+- **No overspend when rows run in parallel:** `admit()` deducts before the call. Linkup calls deduct their exact price; Claude calls deduct an estimate that is settled when the real usage comes back.
 
 ## T6. Effort changes the model, the limits and a few switches, all as config
 
@@ -92,3 +95,4 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
 - **CLAUDE.md section 2:** the same line is updated.
 - **BUILD.md:** M1 adds the trim log, and M5 uses the table cap.
 - **docs/diagrams/agent-loop.md** is the module and function map for the build.
+- **docs/diagrams/around-the-agent.md** shows what calls the agent: the CLI, the bench runner, the Exa client, the scorer and judge, the recorder and the web app.
