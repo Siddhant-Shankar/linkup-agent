@@ -48,7 +48,7 @@ agent_kind = _enum("agent_kind", AGENT_KIND)
 run_status = _enum("run_status", RUN_STATUS)
 run_origin = _enum("run_origin", RUN_ORIGIN)
 field_type = _enum("field_type", FIELD_TYPE)
-step_kind = _enum("step_kind", STEP_KIND)
+step_kind = _enum("step_kind", STEP_KIND_0003)
 answer_type = _enum("answer_type", ANSWER_TYPE)
 citation_status = _enum("citation_status", CITATION_STATUS)
 
@@ -156,3 +156,19 @@ step_pages = Table(
     Column("page_id", BigInteger, ForeignKey("pages.id"), nullable=False),
     PrimaryKeyConstraint("step_id", "page_id"),
 )
+
+# ---------------------------------------------------------------- 0004: answers
+
+field_answers = Table(
+    "field_answers", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Uuid, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("row_id", BigInteger, ForeignKey("input_rows.id", ondelete="CASCADE")),
+    Column("field_path", Text, nullable=False),
+    Column("value", Text),
+    Column("answer_type", answer_type, nullable=False),
+    Column("citation_status", citation_status, nullable=False),
+    Column("page_id", BigInteger, ForeignKey("pages.id")),
+    Column("quote", Text),
+)
+Index(None, field_answers.c.run_id)
