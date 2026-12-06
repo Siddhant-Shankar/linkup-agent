@@ -13,6 +13,7 @@ from rapidfuzz import fuzz
 
 from .pages import PageStore
 from .types import CitationStatus, FieldAnswer, FieldCheck, FieldType, Submission, VerifyReport
+from .valuecheck import states_value
 
 FUZZY_MIN = 90          # rapidfuzz partial_ratio, 0-100
 MIN_QUOTE_CHARS = 8     # after normalising, for an exact match ("Nov 9, 2026" in a listing)
@@ -139,8 +140,18 @@ def words_in_quote(value, quote: str) -> bool:
     return hits >= max(2, -(-len(words) // 4))
 
 
+CHECK_VERSION = 2   # decision 33. v1 is what v1-frozen ran; the scorer can still apply it.
+
+
+def value_supported(value, text: str, version: int = CHECK_VERSION, *, links: bool = False) -> bool:
+    """The text states the value. v1 compares digits and words; v2 also accepts equal numbers and dates."""
+    if digits_in_quote(value, text) and words_in_quote(value, text):
+        return True
+    return version >= 2 and value is not None and states_value(value, text, links=links)
+
+
 # ---- fields and submissions ----
-def verify_field(ans: FieldAnswer, store: PageStore) -> FieldCheck:
+def verify_field(ans: FieldAnswer, store: PageStore, version: int = CHECK_VERSION) -> FieldCheck:
     if ans.field_type == FieldType.NOT_FOUND or ans.value is None:
         return FieldCheck(ans.field, CitationStatus.NOT_CHECKED, "not_found")
     if not ans.url:
@@ -159,10 +170,9 @@ def verify_field(ans: FieldAnswer, store: PageStore) -> FieldCheck:
     if not any(quote_on_page(ans.quote, t) for t in texts):
         return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, ans.quote[:200])
     # An estimate is derived, so its digits need not be in the quote; a sourced value's must be.
-    if ans.field_type == FieldType.SOURCED and not digits_in_quote(ans.value, ans.quote):
-        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"numbers in {ans.value!r} not in quote")
-    if ans.field_type == FieldType.SOURCED and not words_in_quote(ans.value, ans.quote):
-        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"words of {ans.value!r} not in quote")
+    if ans.field_type == FieldType.SOURCED and not value_supported(ans.value, ans.quote, version, links=True):
+        what = "words of" if digits_in_quote(ans.value, ans.quote) else "numbers in"
+        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"{what} {ans.value!r} not in quote")
     return FieldCheck(ans.field, CitationStatus.VERIFIED)
 
 
