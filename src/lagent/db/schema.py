@@ -157,7 +157,7 @@ step_pages = Table(
     PrimaryKeyConstraint("step_id", "page_id"),
 )
 
-# ---------------------------------------------------------------- 0004: answers
+# ---------------------------------------------------------------- 0004: answers (+ 0006: url, reason)
 
 field_answers = Table(
     "field_answers", metadata,
@@ -170,5 +170,7 @@ field_answers = Table(
     Column("citation_status", citation_status, nullable=False),
     Column("page_id", BigInteger, ForeignKey("pages.id")),
     Column("quote", Text),
+    Column("url", Text),        # 0006: the cited URL, also when the quote came from a search snippet
+    Column("reason", Text),     # 0006: why not_found, or an estimate's basis
 )
 Index(None, field_answers.c.run_id)
