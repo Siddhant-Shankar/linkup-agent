@@ -51,7 +51,8 @@ class Tier:
     cap_usd: Decimal
     reserve_usd: Decimal       # starting reserve for the final submit turn (T8)
     max_tokens: int            # per main-model turn
-    repair_turn: bool          # one verifier repair turn (T3)
+    repair_turn: str           # T3, one turn after a failed citation check: "full" (may search and change
+                               # the answer) | "quote" (low: only a better quote, no tools, decision 34)
     primary_source_min: bool   # T7: a primary-source query before "not found"
     confirm_check: bool        # T4, high only: one more search for weakly sourced fields
     snippet_chars: int = 1200  # per search hit shown to the model (probe: 1,200 scored 28/30)
@@ -64,19 +65,19 @@ TIERS: dict[Effort, Tier] = {
         effort=Effort.LOW, model="claude-haiku-5-5", model_effort="low", reader=False,
         max_searches=3, max_deep=0, deep_policy="never", max_fetches=2, max_turns=4, time_s=30,
         cap_usd=EXA_PRICE[Effort.LOW], reserve_usd=D("0.001"), max_tokens=4000,
-        repair_turn=False, primary_source_min=False, confirm_check=False,
+        repair_turn="quote", primary_source_min=False, confirm_check=False,
     ),
     Effort.MEDIUM: Tier(
         effort=Effort.MEDIUM, model="claude-sonnet-5-5", model_effort="low", reader=True,
         max_searches=6, max_deep=1, deep_policy="after_miss", max_fetches=6, max_turns=5, time_s=90,
         cap_usd=EXA_PRICE[Effort.MEDIUM], reserve_usd=D("0.012"), max_tokens=8000,
-        repair_turn=True, primary_source_min=True, confirm_check=False,
+        repair_turn="full", primary_source_min=True, confirm_check=False,
     ),
     Effort.HIGH: Tier(
         effort=Effort.HIGH, model="claude-opus-5-5", model_effort="medium", reader=True,
         max_searches=16, max_deep=2, deep_policy="allowed", max_fetches=15, max_turns=9, time_s=300,
         cap_usd=EXA_PRICE[Effort.HIGH], reserve_usd=D("0.035"), max_tokens=12000,
-        repair_turn=True, primary_source_min=True, confirm_check=True,
+        repair_turn="full", primary_source_min=True, confirm_check=True,
     ),
 }
 

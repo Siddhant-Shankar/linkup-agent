@@ -261,18 +261,116 @@ def test_current_task_with_recently_dated_cited_source_needs_no_dated_search():
 BAD_QUOTE = dict(ceo=answer("Dario Amodei", URL, "Dario Amodei has led Anthropic as its chief since day one"))
 
 
-def test_failed_citation_at_low_becomes_null_without_a_repair_turn():
-    claude = FakeClaude(resp(submit(**BAD_QUOTE)))
+def repairs(events):
+    return [g["repair"] for g in kinds(events, "gate") if "repair" in g]
+
+
+def test_low_repair_turn_takes_a_better_quote():
+    """Decision 34, the Set A miss: "Gomez is the company's CEO" cited for "Aidan Gomez"."""
+    page = "Cohere was started in 2019 by Aidan Gomez and two others. Gomez is the company's CEO."
+    lk = FakeLinkup(hits=[Hit(URL, "Cohere", page, None)])
+    claude = FakeClaude(resp(submit(ceo=answer("Aidan Gomez", URL, "Gomez is the company's CEO."))),
+                        resp(submit("s2", ceo=answer("Aidan Gomez", URL, page))))
+    res, ev = go(claude, lk)
+    assert res["output"]["structured"] == {"ceo": "Aidan Gomez"}
+    c = res["citations"]["ceo"]
+    assert c["citation_status"] == "verified" and c["quote"] == page
+    assert repairs(ev) == [["ceo"]] and res["stopReason"] == "schema_satisfied"
+    assert [v["status"] for v in kinds(ev, "verify")] == ["value_not_in_quote", "verified"]
+    msg = last_user(claude.messages.calls[1])["content"]
+    assert len(msg) == 1 and msg[0]["tool_use_id"] == "s1" and msg[0]["is_error"]
+    assert "ceo: value 'Aidan Gomez'; value_not_in_quote" in msg[0]["content"]
+    assert len(lk.searches) == 1 and res["budget"]["turns"] == 2
+
+
+def test_low_repair_happens_once_and_a_second_bad_quote_is_null():
+    claude = FakeClaude(resp(submit(**BAD_QUOTE)), resp(submit("s2", **BAD_QUOTE)))
     res, ev = go(claude)
-    assert len(claude.messages.calls) == 1
+    assert len(claude.messages.calls) == 2 and repairs(ev) == [["ceo"]]
     c = res["citations"]["ceo"]
     assert res["output"]["structured"] == {"ceo": None}
     assert c["field_type"] == "not_found" and c["reason"].startswith("unverified (quote_not_on_page)")
-    assert [v["status"] for v in kinds(ev, "verify")] == ["quote_not_on_page"]
+
+
+def test_low_repair_cannot_change_the_value():
+    wrong = dict(ceo=answer("Daniela Amodei", URL, QUOTE))
+    res, ev = go(FakeClaude(resp(submit(**wrong)), resp(submit("s2", **GOOD))))
+    assert res["output"]["structured"] == {"ceo": None}
+    last = kinds(ev, "verify")[-1]
+    assert last["value"] == "Daniela Amodei" and last["offered_value"] == "Dario Amodei"
+
+
+def test_low_repair_cannot_dodge_the_check_as_an_estimate():
+    """An estimate's quote need not state the value, so the field_type stays as first submitted."""
+    wrong = dict(ceo=answer("Daniela Amodei", URL, QUOTE))
+    dodge = dict(ceo=answer("Daniela Amodei", URL, QUOTE, field_type="estimate", reason="inferred"))
+    res, _ = go(FakeClaude(resp(submit(**wrong)), resp(submit("s2", **dodge))))
+    assert res["output"]["structured"] == {"ceo": None}
+
+
+def test_low_repair_leaves_verified_fields_alone():
+    schema = {"type": "object", "properties": {"ceo": {"type": ["string", "null"]}, "kind": {"type": ["string", "null"]}},
+              "required": ["ceo", "kind"], "additionalProperties": False}
+    kind_bad = answer("AI safety company", URL, "It is an AI safety company through and through")
+    kind_ok = answer("AI safety company", URL, "Chief Executive Officer of Anthropic, an AI safety company.")
+    claude = FakeClaude(resp(submit(**GOOD, kind=kind_bad)), resp(submit("s2", **NOT_FOUND, kind=kind_ok)))
+    res, ev = go(claude, schema=schema)
+    assert repairs(ev) == [["kind"]]
+    assert res["output"]["structured"] == {"ceo": "Dario Amodei", "kind": "AI safety company"}
+
+
+@pytest.mark.parametrize("reply", [
+    resp(search("x", "anthropic ceo name")),                     # searches instead of submitting
+    resp(text("No better quote.")),
+    resp(submit("s2", **NOT_FOUND)),
+    resp(submit("s2", **GOOD), stop="max_tokens"),
+    anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")),
+], ids=["search", "text", "not_found", "max_tokens", "api_error"])
+def test_low_repair_that_gives_no_quote_ends_the_run_with_a_null(reply):
+    lk = FakeLinkup()
+    claude = FakeClaude(resp(submit(**BAD_QUOTE)), reply)
+    res, _ = go(claude, lk)
+    assert res["status"] == "completed" and res["output"]["structured"] == {"ceo": None}
+    assert len(claude.messages.calls) == 2 and len(lk.searches) == 1
+
+
+def test_low_repair_is_skipped_when_its_worst_case_would_cross_the_cap():
+    # Spent after one turn: $0.005 + $0.00015. Worst case of the repair: 4,000 tokens out and 3,100 in, $0.0024.
+    claude = FakeClaude(resp(submit(**BAD_QUOTE)))
+    res, ev = go(claude, cap=Decimal("0.0075"))
+    assert len(claude.messages.calls) == 1 and res["output"]["structured"] == {"ceo": None}
+    assert any(b.get("call") == "llm" and b.get("cap_hit") == "usd" for b in kinds(ev, "budget"))
+    claude = FakeClaude(resp(submit(**BAD_QUOTE)), resp(submit("s2", **GOOD)))
+    res, _ = go(claude, cap=Decimal("0.0076"))
+    assert res["output"]["structured"] == {"ceo": "Dario Amodei"}
+
+
+def test_low_repair_never_goes_past_the_turn_cap():
+    two = [resp(search(i, f"q {i}")) for i in ("one", "two")]
+    claude = FakeClaude(*two, resp(submit(**BAD_QUOTE)), resp(submit("s2", **GOOD)))   # submit on turn 3 of 4
+    res, _ = go(claude)
+    assert res["output"]["structured"] == {"ceo": "Dario Amodei"} and res["budget"]["turns"] == 4
+    claude = FakeClaude(*two, resp(search("c", "q three")), resp(submit(**BAD_QUOTE)))  # submit on turn 4 of 4
+    res, ev = go(claude)
+    assert res["output"]["structured"] == {"ceo": None} and len(claude.messages.calls) == 4 and not repairs(ev)
+
+
+def test_low_repair_is_skipped_late_in_the_clock(monkeypatch):
+    claude = FakeClaude(resp(submit(**BAD_QUOTE)))
+    real = claude.messages.create
+
+    async def slow(**kw):
+        out = await real(**kw)
+        monkeypatch.setattr("lagent.ledger.Ledger._time_up", lambda self: True)
+        return out
+    claude.messages.create = slow
+    res, ev = go(claude)
+    assert res["output"]["structured"] == {"ceo": None} and not repairs(ev)
 
 
 def test_url_never_seen_fails_the_check():
-    claude = FakeClaude(resp(submit(ceo=answer("Dario Amodei", "https://made.up/page", QUOTE))))
+    made_up = dict(ceo=answer("Dario Amodei", "https://made.up/page", QUOTE))
+    claude = FakeClaude(resp(submit(**made_up)), resp(submit("s2", **made_up)))
     res, _ = go(claude)
     assert res["output"]["structured"] == {"ceo": None}
     assert "url_not_seen" in res["citations"]["ceo"]["reason"]

@@ -35,7 +35,7 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
 - **Picked:** both.
   - After each fetch, `reader.keep_verbatim` drops any reader quote that is not on the page, so the model only ever sees real quotes.
   - At submit, `verify.verify_submission` checks every sourced field: the URL was seen in this run, the quote is on that page, and the value's digits are inside the quote.
-  - One repair turn at medium and high. Anything still failing becomes null with reason `unverified`.
+  - One repair turn at medium and high. Anything still failing becomes null with reason `unverified`. **Amended by [decision 34](34-low-repair-turn.md):** low also gets one turn, for a better quote only.
 - **Why:** the checks are plain code and cost nothing. The repair turn is the costly part, so there is only one, at the end.
 
 ## T4. Stop at the first sourced answer, with two checks

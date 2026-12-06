@@ -272,6 +272,28 @@ def test_table_end_to_end_batch_then_gap_rows():
     assert all(e["row_index"] is None for e in kinds(ev, "llm_call") if e["purpose"] == "table_batch")
 
 
+def test_low_row_gets_one_quote_repair_inside_the_table_cap():
+    """Decision 34: a row run at low has 2 turns, and the second may fix a quote."""
+    claude = FakeClaude()
+    real, row_calls = claude.messages.create, []
+
+    async def short_quote_first(**kw):
+        out = await real(**kw)
+        if kw.get("system") != table.BATCH_SYSTEM:
+            row_calls.append(kw)
+            if len(row_calls) == 1:
+                out.content[0].input["answers"]["ceo"]["quote"] = "is the chief executive officer of Gamma."
+        return out
+    claude.messages.create = short_quote_first
+    linkup = FakeLinkup(hide_in_batch={"Gamma"})
+    res, ev = go(claude, linkup)
+    assert len(row_calls) == 2 and res["output"]["structured"]["rows"][6]["ceo"] == "Gus Ito"
+    assert [(g["repair"], g["row_index"]) for g in kinds(ev, "gate") if "repair" in g] == [(["ceo"], 6)]
+    assert len(linkup.searches) == 3   # two batches and the row's one search
+    assert res["costDollars"]["total"] == pytest.approx(float(traced_cost(ev)))
+    assert traced_cost(ev) <= Decimal("0.05")
+
+
 def test_small_cap_leaves_rows_skipped():
     claude, linkup = FakeClaude(), FakeLinkup(no_batch=True)
     res, ev = go(claude, linkup, cap=Decimal("0.03"))

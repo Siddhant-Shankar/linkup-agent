@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date
 
 from .config import Tier
-from .types import RunParams, VerifyReport
+from .types import RunParams, Submission, VerifyReport
 
 _SYSTEM = """You are a web research agent. Your only web access is two tools: search (Linkup web search) and \
 fetch (reads one URL as text). You answer one task, then call submit_answer.
@@ -119,3 +119,15 @@ def repair(report: VerifyReport) -> str:
     return ("The citation check failed for these fields:\n" + "\n".join(lines) +
             "\nFor each, give a url you saw in this run and a quote copied exactly from that page or excerpt "
             "that contains the value, or set it to not_found. Call submit_answer again with every field.")
+
+
+def repair_quote(sub: Submission, report: VerifyReport) -> str:
+    """Low effort (decision 34): only the url and quote of the failed fields can change."""
+    lines = [f"- {f}: value {sub.answers[f].value!r}; {report.checks[f].status.value} ({report.checks[f].detail})"
+             for f in report.failed]
+    return ("The citation check failed for these fields:\n" + "\n".join(lines) +
+            "\nYou have one turn to fix the quotes. Search and fetch are off. For each field above, look through the "
+            "search results and pages you already have for a passage that states that value for what the task asks "
+            "about. Give its url and copy the passage exactly, long enough to include every number, date and name in "
+            "the value. Keep the value as it is: a changed value is ignored. If no passage states it, set the field "
+            "to not_found. Call submit_answer now with every field.")

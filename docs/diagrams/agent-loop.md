@@ -147,8 +147,9 @@ flowchart TD
 
     VER --> VQ{"report.failed?"}
     VQ -->|"no"| DONE
-    VQ -->|"yes, tier.repair_turn,<br/>not ctx.repaired, budget left"| REP["append prompts.repair(report)<br/>ctx.repaired = True"] --> TURN
-    VQ -->|"yes, otherwise"| NULLIFY["failed fields: value null,<br/>field_type not_found, reason 'unverified'"] --> DONE
+    VQ -->|"yes, low, once, worst case fits:<br/>one turn, no tools (decision 34)"| REPQ["_repair_quotes: new url and quote only,<br/>verify.verify_field again"] --> NULLIFY
+    VQ -->|"yes, medium or high,<br/>not ctx.repaired, budget left"| REP["append prompts.repair(report)<br/>ctx.repaired = True"] --> TURN
+    VQ -->|"yes, otherwise"| NULLIFY["fields still failing: value null,<br/>field_type not_found, reason 'unverified'"] --> DONE
     ALLNULL --> DONE
     DONE(["return sub, then agent.run calls shape.build_result"])
 ```
@@ -241,7 +242,7 @@ flowchart TD
 | 80% of any cap | `ledger.near_limit()` adds `WRAP_UP` | the answer, usually one turn later |
 | Turn cap, 85% of the clock, or $ left at the reserve | `ledger.must_stop()` adds `FINAL_TURN` | one last turn where only `submit_answer` is allowed |
 | No `submit_answer` after one nudge, `max_tokens`, `refusal` | `agent.loop` | `Submission.all_null(reason)` |
-| A field fails the verifier | `verify.verify_submission` | one repair turn at medium and high, else null with reason `unverified` |
+| A field fails the verifier | `verify.verify_submission` | one repair turn (at low: a better quote only, no tools), else null with reason `unverified` |
 
 The $ cap is never crossed. `ledger.admit` runs before every Linkup call, `llm.turn` checks the reserve before every Claude call, and the reserve (about 1.5 times the last turn's cost) pays for the final turn.
 

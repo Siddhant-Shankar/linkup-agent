@@ -2,10 +2,11 @@
 
 One model loop (decision 27, T1), drawn in docs/diagrams/agent-loop.md section 3:
 seed search -> turns of parallel search/fetch -> submit_answer -> gate push-back (once per reason)
--> citation verifier -> one repair turn at medium/high -> failed fields become honest nulls.
+-> citation verifier -> one repair turn (at low: a better quote only) -> failed fields become honest nulls.
 """
 from __future__ import annotations
 
+import dataclasses
 import time
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -17,12 +18,12 @@ from .config import tier_for
 from .context import RunContext
 from .ledger import Ledger
 from .linkup import LinkupClient
-from .llm import LLM, BudgetRefused
+from .llm import LLM, NEW_INPUT_TOKENS, BudgetRefused
 from .pages import PageStore
 from .shape import build_result
 from .trace import Tracer, new_run_id
-from .types import FieldAnswer, RunParams, Submission, table_spec
-from .verify import nullify_failed, verify_submission
+from .types import CitationStatus, FieldAnswer, RunParams, Submission, table_spec
+from .verify import nullify_failed, verify_field, verify_submission
 
 
 def _tool_result(tool_use_id: str, text: str, is_error: bool = False) -> dict:
@@ -41,6 +42,53 @@ def _verify(sub: Submission, ctx: RunContext):
         ctx.tracer.emit("verify", field=name, status=c.status, detail=c.detail, value=a.value,
                         field_type=a.field_type, url=a.url, quote=a.quote)
     return report
+
+
+async def _repair_quotes(sub: Submission, report, results: list[dict], submit_id: str, resp, ctx: RunContext,
+                         system: str, tool_defs: list) -> None:
+    """Low effort (decision 34): one turn to give each failed field a better quote from text the run already has.
+
+    Only the url and quote are taken from the reply, and only if they pass the same check. The value and
+    its field_type stay as submitted, and no tool runs. It is skipped past the turn cap, past 85% of the
+    clock, or when its worst case (whole prompt written to cache, max_tokens out) would cross the $ cap.
+    """
+    st, tier, ledger = ctx.state, ctx.tier, ctx.ledger
+    if st.repaired or ledger.left()["turns"] == 0 or ledger._time_up():
+        return
+    st.repaired = True
+    content = results + [_tool_result(submit_id, prompts.repair_quote(sub, report), True)]
+    u = resp.usage
+    new = max(NEW_INPUT_TOKENS, sum(len(r["content"]) for r in content) // 3)
+    prompt = (u.input_tokens + (u.cache_read_input_tokens or 0) + (u.cache_creation_input_tokens or 0)
+              + u.output_tokens + new)
+    worst = config.claude_cost(tier.model, 0, tier.max_tokens, cache_write=prompt)
+    ctx.tracer.emit("gate", repair=report.failed, mode="quote")
+    st.messages.append({"role": "user", "content": content})
+    try:
+        # A table row must also leave the reserve, which other rows may need.
+        reply = await ctx.llm.turn(model=tier.model, effort=tier.model_effort, system=system, tools=tool_defs,
+                                   messages=st.messages, max_tokens=tier.max_tokens, purpose="repair", main=True,
+                                   final=ctx.row_index is None, estimate=worst)
+    except BudgetRefused:
+        return
+    except anthropic.APIError as e:   # the verified fields still stand
+        ctx.tracer.emit("gate", repair_error=f"{type(e).__name__}: {e}"[:500])
+        return
+    submit = next((b for b in reply.content if b.type == "tool_use" and b.name == "submit_answer"), None)
+    if submit is None or reply.stop_reason in ("max_tokens", "refusal"):
+        return
+    fixed = tools.parse_submission(submit.input, ctx.params.fields)
+    for name in report.failed:
+        if not fixed.answers[name].quote:
+            continue
+        a = dataclasses.replace(sub.answers[name], url=fixed.answers[name].url, quote=fixed.answers[name].quote)
+        c = verify_field(a, ctx.store)
+        ctx.tracer.emit("verify", field=name, status=c.status, detail=c.detail, value=a.value,
+                        field_type=a.field_type, url=a.url, quote=a.quote, stage="repair",
+                        offered_value=fixed.answers[name].value)
+        if c.status == CitationStatus.VERIFIED:
+            a.citation_status = c.status
+            sub.answers[name], report.checks[name] = a, c
 
 
 async def loop(ctx: RunContext) -> Submission:
@@ -88,7 +136,9 @@ async def loop(ctx: RunContext) -> Submission:
                 _after_tools(ctx)
                 continue
             report = _verify(sub, ctx)
-            if (report.failed and tier.repair_turn and not st.repaired and not st.final
+            if report.failed and tier.repair_turn == "quote":
+                await _repair_quotes(sub, report, results, submit.id, resp, ctx, system, tool_defs)
+            elif (report.failed and tier.repair_turn == "full" and not st.repaired and not st.final
                     and not ledger.must_stop()):
                 st.repaired = True
                 ctx.tracer.emit("gate", repair=report.failed)
