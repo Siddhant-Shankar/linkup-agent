@@ -1,6 +1,6 @@
 # Scaling and deploying the Linkup Agent in production
 
-Status: **design notes, 2026-12-06. Not built.** What the take-home ships (once built) is in section 12. The rest is how we would grow the same code into a multi-tenant service. Nothing here has been tested.
+Status: **design notes, 2026-12-06. Not built.** What the take-home ships is in section 12. The rest is how we would grow the same code into a multi-tenant service. Nothing here has been tested.
 
 Related: [architecture.md](architecture.md) (storage), [diagrams/around-the-agent.md](diagrams/around-the-agent.md), [diagrams/agent-loop.md](diagrams/agent-loop.md), [decision 19](../decisions/19-deployment-plan.md) (deployment), [decision 24](../decisions/24-storage.md) (Postgres rules), [decision 27](../decisions/27-agent-loop.md) (loop, table cap).
 
@@ -62,13 +62,13 @@ flowchart TB
 
 If Redis is down, workers fall back to a fixed per-worker limit and log it. This slows us down but does not break the dollar caps, which live in the run ledger and Postgres.
 
-**Dollars** (already in the design). Every run has a ledger with a hard $ cap; `admit()` deducts *before* the call (decision 27, T5), so parallel calls cannot overspend. At scale we add two layers:
+**Dollars** (already in the design). Every run has a ledger with a hard $ cap; `admit()` deducts *before* the call (decision 27, T5). Linkup calls deduct their exact price. Claude calls deduct an estimate, which can be too low, so the cap can be crossed slightly: one benchmark table cost $0.2014 against $0.20. That needs fixing before the layers below can rely on it. At scale we add two layers:
 
 | Layer | Limit | Enforced where |
 |---|---|---|
 | run | effort cap ($0.025 / $0.10 / $0.50; tables 2x) | in-process ledger (exists) |
 | tenant | daily and monthly $ budget, max concurrent runs | API at admission + ledger charges a tenant counter |
-| platform | global daily $ kill switch | one query over `runs.total_cost_usd` (exists for the demo) |
+| platform | global daily $ kill switch | one query over `runs.total_cost_usd` (not built) |
 
 **Upstream rate limits** (new). Both Linkup and Anthropic limit each API key. Anthropic limits requests, input tokens and output tokens per minute per model tier, and answers `429` with `retry-after`. Workers backing off alone cause thundering herds. So:
 
@@ -116,9 +116,9 @@ Crawlers solved "don't fetch the same page twice, but don't serve it stale". We 
 
 ## 6. Table fan-out concurrency
 
-- **Today (decision 27, T5):** batch stage of 5 rows per search plus one Haiku extraction, then a gap stage of per-row mini-runs, all sharing one table ledger, under an asyncio semaphore (5) in one process.
+- **Today (decision 27, T5):** batch stage of 5 rows per search plus one Haiku extraction, with every batch started at once, then a gap stage of per-row mini-runs in waves of up to 4. All share one table ledger in one process.
 - **At scale:** a table over about 50 rows is split into **child jobs of 25 rows** in the same queue. Each child ledger is charged to the parent's table cap through an atomic `UPDATE ... SET spent = spent + x WHERE spent + x <= cap` on the parent row. The batch and gap logic does not change; only where the chunks run.
-- **Bounded by the tenant bucket,** not the semaphore: a big table runs as fast as its tenant's share allows.
+- **Bounded by the tenant bucket,** not the wave size: a big table runs as fast as its tenant's share allows.
 - **Partial results are normal.** Each child writes its `field_answers` as it finishes, so the client can stream rows, and a failed child leaves its cells null with a reason instead of failing the table.
 
 ## 7. Observability and cost tracking
@@ -180,7 +180,7 @@ Not drawn: Secrets (synced from the cloud secret manager by External Secrets int
 - **Graceful shutdown.** `terminationGracePeriodSeconds` is about 330 s, just over the 300 s high-effort clock. On `SIGTERM` workers stop claiming runs and finish the ones they hold. A run still going when the pod dies is picked up by the lease sweeper (section 8).
 - **Migrations run as a Job** before each rollout (a Helm pre-upgrade hook or an Argo CD sync wave). Each migration keeps old code working, so old and new pods can run side by side.
 - **Spend safety:** `maxReplicaCount` on the worker scaler and a `ResourceQuota` cap the cloud bill. The real limit is the dollar ledger plus the tenant and global caps (section 3), since more pods just means more paid calls.
-- **Not built.** A README section only; the hosted demo runs on Cloud Run with one instance (decision 19).
+- **Not built.** Neither is the hosted demo, which decision 19 plans for Cloud Run with one instance.
 
 ## 10. Alternative: serverless workers (Lambda, Cloud Run jobs)
 
@@ -216,17 +216,17 @@ Order of magnitude only, from probe costs, not a load test. At 100,000 runs a da
 
 ## 12. What we actually ship vs what is described only
 
-| Piece | Take-home (planned in BUILD.md, not finished yet) | Described here only |
+| Piece | Take-home | Described here only |
 |---|---|---|
 | Agent core, `run(params, on_event)` | yes | |
 | Per-run $ ledger, caps, reserve, admit-before-call | yes | |
 | Table batching + gap stage, table cap | yes, in one process | child jobs across workers |
 | Page cache | within a run | crawler-style page cache across runs, cleaned text, verified-fact cache with embeddings |
 | Storage | Postgres + Alembic, or JSONL with no `DATABASE_URL` | partitioned `trace_steps`, replica, PgBouncer |
-| API | FastAPI `/agent/runs`, SSE, cancel (if time allows, decision 19) | multi-replica, `NOTIFY` fan-out, idempotency keys |
-| Execution | in-process background task, 2 concurrent runs | `runs` as queue, autoscaled workers, leases |
-| Limits | bearer key, $1 clamp, daily kill switch | per-tenant quotas, Redis token buckets per upstream and model |
-| Hosting | Cloud Run, `max-instances=1` (decision 19) | Kubernetes (section 9) or Lambda workers off SQS (section 10) |
+| API | not built (planned in decision 19) | FastAPI `/agent/runs`, SSE, cancel, multi-replica, `NOTIFY` fan-out, idempotency keys |
+| Execution | CLI and benchmark runner, one process | `runs` as queue, autoscaled workers, leases |
+| Limits | per-run $ cap; the benchmark runner's `--max-usd` | bearer key, daily kill switch, per-tenant quotas, Redis token buckets per upstream and model |
+| Hosting | none (Cloud Run planned in decision 19) | Kubernetes (section 9) or Lambda workers off SQS (section 10) |
 | Observability | JSONL/Postgres trace, cost per run | OpenTelemetry, dashboards, cost reconciliation |
 | Retries | Linkup client: timeouts, 2 retries on 5xx and 429; Anthropic SDK's own retries | shared token buckets, circuit breakers, lease sweeper |
 
