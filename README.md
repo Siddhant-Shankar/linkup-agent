@@ -1,6 +1,6 @@
 # Linkup Agent
 
-Exa's Agent is more accurate. On our blind 30-task set it got 335 of 371 fields right at low effort against our 306, and 350 against 312 at medium. At low we give fewer wrong answers (25 against 31) but leave more blank (40 against 3); at medium we give more wrong answers (28 against 19). Our citations are more precise (0.987 against 0.793 at low, 0.967 against 0.853 at medium) by an automatic check that still needs a hand check. At high, on 6 tasks, we cost $0.25 per fully right task against $0.75.
+Exa's Agent is more accurate. On our blind 30-task set it got 335 of 371 fields right at low effort against our 306, and 350 against 312 at medium. At low we give fewer wrong answers (25 against 31) but leave more blank (40 against 3); at medium we give more wrong answers (28 against 19). At high, on 6 tasks, we cost $0.25 per fully right task against $0.75.
 
 ## What it is
 
@@ -72,11 +72,11 @@ Git tags:
 - `v2-frozen`: the agent after Set A's results (looser number and date matching in the citation check, plus a repair turn at low).
 - `set-b-frozen`: Set B's tasks and answers, tagged before either agent ran them.
 
-Set A: low on 30 tasks, medium on 10, high on 3. Set B: low and medium on 30, high on 6. Exa credit limited high. One run per task.
+Set A: low on 30 tasks, medium on 10, high on 3. Set B: low and medium on 30, high on 6. We kept high small to limit Exa spend: all of Set B at all three efforts costs $18.75, we had about $15.50 of credit left, and we did not buy more. One run per task.
 
 After Set A's runs, we widened one gold answer: task 2 accepts either of two Mistral funding rounds, moving both agents from 3 to 5 of 5 fields at high. After Set B's runs started and before scoring, we added the written "one month either way" rule for funding rounds to the scorer.
 
-Runs and scores: `results/bench/`. Traces: `traces/`.
+Runs and scores: `results/bench/`. Traces: `traces/`. Notes per sweep: [Set A](results/bench/setA-v1/NOTES.md), [Set A post-hoc](results/bench/setA-v2/NOTES.md), [Set B](results/bench/setB-v2/NOTES.md) (its cause counts are replaced by the table below).
 
 ## Results: Set A
 
@@ -93,19 +93,20 @@ Headline, `v1-frozen`.
 | Total cost | $0.75 | $0.30 | $1.00 | $0.32 | $1.50 | $0.24 |
 | Cost per fully right task | $0.027 | $0.014 | $0.125 | $0.040 | $0.500 | $0.079 |
 | Median time | 8.4 s | 12.9 s | 12.5 s | 8.5 s | 33.3 s | 22.8 s |
+| p90 time | 12.6 s | 20.6 s | 33.1 s | 19.3 s | 37.4 s | 24.7 s |
 <!-- /table -->
 
-Post-hoc, not a headline: the same 30 tasks at low after we changed the agent in response to the results above. Answers also changed between runs by as much as the gain.
+Post-hoc, not a headline: the same 30 tasks at low after we changed the agent in response to the results above. Both columns use the newer citation check, which takes the first from 46 to 47. Answers also changed between runs by more than the gain.
 
 <!-- table:set-a-post-hoc -->
-| | Ours low, v1-frozen (headline) | Ours low, v2-frozen (post-hoc) |
+| | Ours low, `v1-frozen` runs | Ours low, `v2-frozen` runs |
 |---|---|---|
-| Fields right | 46 of 55 | 48 of 55 |
+| Fields right | 47 of 55 | 48 of 55 |
 | Wrong | 1 | 2 |
-| Blank | 8 | 5 |
-| Tasks fully right | 22 of 30 | 25 of 30 |
+| Blank | 7 | 5 |
+| Tasks fully right | 23 of 30 | 25 of 30 |
 | Total cost | $0.30 | $0.31 |
-| Cost per fully right task | $0.014 | $0.012 |
+| Cost per fully right task | $0.013 | $0.012 |
 <!-- /table -->
 
 Citation precision on Set A is level: 0.917 for Exa and 0.911 for ours at low, with the same check as Set B.
@@ -127,6 +128,7 @@ Agent `v2-frozen`, blind: neither agent had seen these tasks.
 | Accuracy, categories weighted equally | 0.934 | 0.873 | 0.927 | 0.872 | 0.982 | 0.944 |
 | Citation precision | 0.793 | 0.987 | 0.853 | 0.967 | 1.000 | 1.000 |
 | Median time | 12.6 s | 19.7 s | 24.9 s | 23.1 s | 10.5 s | 31.0 s |
+| p90 time | 20.7 s | 36.2 s | 49.6 s | 30.3 s | 94.9 s | 65.3 s |
 <!-- /table -->
 
 <!-- table:set-b-categories -->
@@ -140,24 +142,55 @@ Agent `v2-frozen`, blind: neither agent had seen these tasks.
 | unanswerable (6 tasks) | 7 of 9 | 7 of 9 | 6 of 9 | 8 of 9 |
 <!-- /table -->
 
-Our tables cost about 1.5 times Exa's. On the other 18 tasks we cost about half as much and get 3 fewer fields of 50 right at both low and medium.
+Citation precision is partly circular. It asks whether the cited page contains the value, with the same code our agent uses to drop answers before returning them. Ours is high by construction, so it does not show that our sources are better.
 
-## Why we lost Set B, ranked as the next harness changes
+Our tables cost about 1.5 times Exa's.
 
-| Rank | Cause | Fields lost (low + medium) | Type | Next change |
+Three Set B gold answers turned out wrong or too narrow after scoring: Starling and bunq had newer funding rounds (B08), and Glean's site gives a San Francisco address where we accepted only Palo Alto (B07). The frozen scores stay the headline. With the corrected answers, scored the same way for both agents ([each answer](results/analysis/setB_corrected.csv)):
+
+<!-- table:set-b-corrected -->
+| | Fields right, frozen | Fields right, corrected | Wrong, frozen | Wrong, corrected |
 |---|---|---|---|---|
-| 1 | The citation check rejects right answers | about 47 (27 + 20) | harness | Accept category words and ordinals by meaning ("third quarter" = Q3, "listed on Nasdaq" = public), and check each part of a combined value separately. |
-| 2 | Old earnings releases used as the latest quarter (B10) | 21 (8 + 13) | retrieval and query | Search each company's latest release by name and date, and reject a period older than the newest one seen. |
-| 3 | The table budget runs out | 17 (8 + 9) | harness | Fill a column that is missing in many rows with one more batch search before running rows one by one. |
-| 4 | Written reports score 0 (B29, B30) | 4 (2 + 2), and 2 more at high | harness | Write reports in a separate step and check their claims one by one, not as one quote. |
+| Exa low | 335 of 371 | 338 of 371 | 31 | 28 |
+| Ours low | 306 of 371 | 307 of 371 | 25 | 24 |
+| Exa medium | 350 of 371 | 353 of 371 | 19 | 16 |
+| Ours medium | 312 of 371 | 312 of 371 | 28 | 28 |
+<!-- /table -->
 
-Change 1 is the most valuable. 16 of the 47 were found by the first batch search, rejected, then never researched again because the budget ran out. Recovering all 47 gives about 333 fields at low and 332 at medium, still behind Exa's 335 and 350.
+## Where we win
+
+We weighted Set B toward what we expected to win, and Exa still won it. Within it:
+
+- Cost outside tables: on the other 18 tasks we cost $0.24 against $0.45 at low and $0.86 against $1.80 at medium, with 3 fewer fields of 50 right at each.
+- High effort: both agents get 21 of 23 fields and 4 of 6 tasks fully right, for $1.01 against $3.00. The other 2 fields are reports: Exa's scored 0.78 and 0.57, ours 0.
+- Unanswerable questions at medium: 8 of 9 fields against 6. At low both get 7.
+- Fewer wrong answers at low: 25 against 31, with more left blank.
+- Recent changes in table cells at low: the current CFOs of FIS and FactSet (B02), Monzo's CEO (B08) and Kenvue's new owner (B09), where Exa gave the previous ones.
+
+## Why we lost Set B
+
+Every field we lost at low and medium, from [results/analysis/setB_losses.csv](results/analysis/setB_losses.csv), built by `uv run python -m bench.analysis.lost` on the frozen scores. The searches behind the labels are in [setB_searches.csv](results/analysis/setB_searches.csv). Code labelled 63 of them from the traces; we labelled 61 by hand, each with its evidence.
+
+<!-- table:set-b-causes -->
+| | Cause | Low | Medium | Total | Label | Next change |
+|---|---|---|---|---|---|---|
+| 1 | Our citation check rejected a right answer | 27 | 21 | 48 | harness | Accept category words and ordinals by meaning ("third quarter" = Q3), and check each part of a combined value separately |
+| 2 | Stale latest period or funding round | 15 | 17 | 32 | retrieval 17, harness 12, reading 3 | Search each company's latest release by name and date, and let a newer period replace the batch search's older cells |
+| 3 | The table budget ran out before the row was researched | 6 | 8 | 14 | harness | Fill a column missing in many rows with one more batch search before running rows one by one |
+| 4 | The page we used had another value or less detail than the key | 7 | 5 | 12 | retrieval 7, reading 5 | None planned |
+| 5 | Wrong person, definition or premise | 5 | 4 | 9 | reasoning | None planned |
+| 6 | Our key is wrong or in doubt | 3 | 2 | 5 | key | See corrected keys above and B21 below |
+| 7 | Written report scored 0 | 2 | 2 | 4 | harness | Write reports in a separate step and check their claims one by one |
+| | All lost fields | 65 | 59 | 124 | harness 78, retrieval 24, reasoning 9, reading 8, key 5 | |
+<!-- /table -->
+
+Change 1 is the most valuable. 17 of its 48 values were found by the first batch search, rejected, then never researched again because the budget ran out. Recovering all 48 would give 333 fields at both low and medium, against Exa's 335 and 350. That is a ceiling: the check also kept out 6 wrong values, and a looser check would let some through.
 
 ## Linkup's index against Exa's
 
 Our traces show Linkup's results but not Exa's, so this compares answers, not indexes.
 
-Ahead at low effort on recent changes: Exa named the former CFOs of FIS and FactSet and the former CEO of Monzo, and listed Kenvue as public after its takeover closed on 2026-11-02. We named the current CFOs, CEO and owner. At medium Exa did too.
+Ahead on recent changes in table cells, at low only: Exa named the former CFOs of FIS and FactSet and the former CEO of Monzo, and listed Kenvue as public after its takeover closed on 2026-11-02. We named the current CFOs, CEO and owner. At medium Exa did too. On the 6 single executive-change questions Exa leads, 18 of 18 fields to our 16 at low and 15 at medium.
 
 Behind on "latest quarter" in a wide query: a search for five companies' latest quarters returned Dell's February 2026 release. Searching the November release by title returned it first.
 
@@ -169,8 +202,10 @@ Behind on "latest quarter" in a wide query: a search for five companies' latest 
 ## Known issues
 
 - B08 at medium crossed its table cap: $0.2014 against $0.20.
-- B21 (Vinted's Berlin headcount): both agents answered 305 from a company-data site, at both efforts. Our gold answer says the figure is not published, so both score wrong. The gap is unchanged.
-- Citation precision is an automatic check for the value's words and numbers on the cited page. It can fail a right answer worded differently and pass a page that mentions the value in another context. Hand-check it before quoting it.
-- Not done: 30 hand-graded answers, and labelling each disagreement one by one. The causes above are grouped from the traces.
+- B22 at low: we gave $34.10 as the price Albertsons shareholders received. The merger never closed, so the right answer is not found.
+- 16 of our Set B searches failed, 14 at medium. The model sent `""` with the quote marks as an empty date, and Linkup rejected it.
+- B21 (Vinted's Berlin headcount): both agents answered 305 from a company-data site, at both efforts. Our gold answer says the figure is not published, so both score wrong.
+- The citation precision check can also fail a right answer worded differently, and pass a page that mentions the value in another context. Hand-check it before quoting it.
+- Not done: 30 hand-graded answers. Losses are labelled for Set B at low and medium only. Traces keep the URLs a search returned, not its excerpts, so "the page came back" is judged by URL.
 - The judge is a Claude model grading a Claude-based agent.
 - Not built: web UI, hosted demo.
