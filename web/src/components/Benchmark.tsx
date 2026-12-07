@@ -71,6 +71,7 @@ export function Benchmark() {
             </section>
           </div>
           {bench.sets.map((s) => <SetSection key={s.id} set={s} />)}
+          <p className="bench-times">{bench.timeNote}</p>
         </>
       ) : null}
     </div>

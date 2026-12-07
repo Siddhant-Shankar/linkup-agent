@@ -117,6 +117,7 @@ export interface BenchSet {
 
 export interface Bench {
   headline: string
+  timeNote: string
   sets: BenchSet[]
   win: { intro: string; points: string[] }
   lose: { cause: string; low: number; medium: number; fields: number }[]

@@ -13,5 +13,7 @@ The Claude Code transcripts behind this repo, unedited, dead ends included (deci
 | `5af5627b` | README review notes, stopped early and moved to `d6c13cfa` |
 | `f385a679` | Docs fixes |
 | `102b52f0` | Code review before hand-in |
+| `45b25af4` | Correctness bugs in the agent and benchmark code |
+| `205cd61c` | Web demo, Render deploy, final merge |
 
 `uv run python sessions/export.py` copies them again; `--check` looks for `.env` values in the copies.

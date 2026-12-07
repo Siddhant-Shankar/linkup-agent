@@ -278,7 +278,8 @@ async def test_bench_matches_summary_files(tmp_path):
         for g in s["groups"]:
             for new, old in names.items():
                 assert g[new] == by[(g["agent"], g["effort"])][old], (s["id"], g["agent"], g["effort"], new)
-    assert view["win"]["points"]
+    assert view["win"]["points"] and view["headline"].startswith("Exa's Agent is more accurate.")
+    assert view["timeNote"].startswith("Exa is faster at medium on Set B")
     # The page's headline: wherever both got the same number of tasks right, ours cost about a third or less.
     pairs = [(x, y) for s in view["sets"] for x in s["groups"] for y in s["groups"]
              if x["agent"] == "exa" and y["agent"] == "linkup" and x["effort"] == y["effort"]]

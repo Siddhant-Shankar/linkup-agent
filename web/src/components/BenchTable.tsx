@@ -18,8 +18,9 @@ const ROWS: Row[] = [
   { name: 'Tasks fully right', show: (g) => `${g.tasksRight} of ${g.tasks}`, score: (g) => g.tasksRight },
   { name: 'Total cost', show: (g) => money2(g.costUsd), score: (g) => -g.costUsd },
   { name: 'Cost per fully right task', show: (g) => (g.costPerCorrect === null ? 'none right' : money3(g.costPerCorrect)), score: (g) => -(g.costPerCorrect ?? Infinity) },
-  { name: 'Median time', show: (g) => secs(g.medianMs), score: (g) => -g.medianMs },
-  { name: 'p90 time', show: (g) => secs(g.p90Ms), score: (g) => -g.p90Ms },
+  // No winner marked on times: Exa's include our polling delay, enough to flip Set B at medium.
+  { name: 'Median time', show: (g) => secs(g.medianMs) },
+  { name: 'p90 time', show: (g) => secs(g.p90Ms) },
 ]
 
 export function BenchTable({ groups, caption }: { groups: BenchGroup[]; caption: string }) {

@@ -59,7 +59,9 @@ def bench_view() -> dict:
                                 for e in ("low", "medium", "high") for a in ("exa", "linkup") if (a, e) in gs]})
     intro = re.search(r"^# [^\n]+\n+(?:> [^\n]*\n+)*([^\n#][^\n]+)", text, re.M)
     win = _section(text, "Where we win")
+    times = re.search(r"^Exa is faster at medium on Set B.*$", text, re.M)   # the tables' times include our polling
     return {"headline": _plain(intro[1]) if intro else "",
+            "timeNote": _plain(times[0]) if times else "",
             "sets": sets,
             "win": {"intro": _plain(win.strip().split("\n\n")[0]),
                     "points": [_plain(ln[2:]) for ln in win.splitlines() if ln.startswith("- ")]},

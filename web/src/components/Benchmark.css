@@ -89,6 +89,11 @@
   overflow-wrap: anywhere;
 }
 
+.bench-times {
+  max-width: 75ch;
+  margin-top: var(--s4);
+}
+
 .bench-charts {
   display: grid;
   grid-template-columns: 1fr 1fr;

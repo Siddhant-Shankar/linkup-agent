@@ -1,5 +1,7 @@
 # Linkup Agent
 
+> **Live demo:** <https://linkup-agent.onrender.com>. The demo key comes with my submission email. It runs on Render, with past chats in Neon.
+
 Exa's Agent is more accurate. On our blind 30-task set it got 335 of 371 fields right at low effort against our 306, and 350 against 312 at medium. At low we give fewer wrong answers (25 against 31) but leave more blank (40 against 3); at medium we give more wrong answers (28 against 19). At high, on 6 tasks, we cost $0.25 per fully right task against $0.75.
 
 ## What it is
@@ -72,6 +74,7 @@ Tables: one search and one Haiku extraction per 5 rows, then a small run per row
 - Storage: [docs/architecture.md](docs/architecture.md)
 - Decisions and reasons: [DECISIONS.md](DECISIONS.md)
 - Scaling, not built: [docs/scaling.md](docs/scaling.md)
+- Coding-agent sessions, unedited: [sessions/](sessions/README.md). The claude.ai planning threads can't be exported, so they are summarised in [decisions/](decisions/).
 
 ## Benchmark design
 
