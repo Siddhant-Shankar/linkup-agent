@@ -35,11 +35,11 @@ That request costs about $0.006 and prints each field with its source, the cost 
 ```bash
 # your own question
 uv run lagent run "Who is the CEO of Doctolib?" --fields ceo --effort medium
-# a 20-row table, at most $0.05
+# a 20-row table, $0.05 cap
 uv run lagent run --request examples/table_probe2_20.json
 # offline tests
 uv run pytest -q
-# our agent on Set A, at most $0.75
+# our agent on Set A, 30 runs with a $0.025 cap each
 uv run python -m bench.run --sweep my-run --sets A --agents linkup --efforts low
 # score it
 uv run python -m bench.score --sweep my-run
@@ -141,6 +141,8 @@ Agent `v2-frozen`, blind: neither agent had seen these tasks.
 | multi step (2 tasks) | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
 | unanswerable (6 tasks) | 7 of 9 | 7 of 9 | 6 of 9 | 8 of 9 |
 <!-- /table -->
+
+Exa is faster at medium on Set B, despite the table: a 21.7 s median by its own timestamps against our 23.1 s. We polled Exa every 4 seconds, so its times in both sets' tables are up to 4.6 s too high. No other median or p90 comparison changes winner.
 
 Citation precision is partly circular. It asks whether the cited page contains the value, with the same code our agent uses to drop answers before returning them. Ours is high by construction, so it does not show that our sources are better.
 
