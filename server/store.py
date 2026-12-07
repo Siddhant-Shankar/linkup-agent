@@ -35,7 +35,7 @@ def _value(text: str | None):
 class RunStore:
     def __init__(self, url: str, agent_version: str | None):
         # Neon closes idle connections; pre-ping replaces a dead one instead of losing the run.
-        self.engine = create_engine(sqlalchemy_url(url), pool_pre_ping=True)
+        self.engine = create_engine(sqlalchemy_url(url), pool_pre_ping=True, connect_args={"connect_timeout": 15})
         self.recorder = DbRecorder(url, origin="web", agent_version=agent_version)
         self.recorder.engine.dispose()
         self.recorder.engine = self.engine

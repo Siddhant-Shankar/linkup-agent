@@ -2,7 +2,7 @@ import type { Bench, RunRequest, RunSummary, RunView } from './types'
 
 const KEY = 'research-agent:demo-key'
 
-// Storage can be blocked inside the Hugging Face frame; the key then lasts until the page is closed.
+// Some browsers block storage; the key then lasts until the page is closed.
 let memoryKey = ''
 
 export function loadKey(): string {
