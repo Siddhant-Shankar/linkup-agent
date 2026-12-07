@@ -1,0 +1,11 @@
+.stat dt,
+.stat dd span {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.stat dd {
+  color: var(--ink-strong);
+  font-size: var(--fs-lead);
+  font-variant-numeric: tabular-nums;
+}

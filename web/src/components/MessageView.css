@@ -1,0 +1,47 @@
+.message h1 {
+  font: 400 1.625rem / 1.3 var(--font-display);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.message-answer {
+  margin-top: var(--s5);
+}
+
+.message-note {
+  max-width: 70ch;
+  margin-top: var(--s4);
+  color: var(--muted);
+}
+
+.message-error {
+  margin-top: var(--s5);
+  padding: var(--s3) var(--s4);
+  border-radius: var(--radius);
+  background: var(--error-pale);
+  color: var(--error-ink);
+}
+
+.message-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s6);
+  margin-top: var(--s6);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+.message-toggle {
+  min-height: 44px;
+  margin-top: var(--s2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.message-toggle:hover {
+  color: var(--ink-strong);
+}

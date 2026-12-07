@@ -29,6 +29,9 @@ dist/
 wheels/
 pip-wheel-metadata/
 
+# --- Frontend (web/) ---
+node_modules/
+
 # --- Test / coverage ---
 .coverage
 .coverage.*

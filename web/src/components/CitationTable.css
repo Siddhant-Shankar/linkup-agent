@@ -1,0 +1,104 @@
+.cites {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+}
+
+.cites th,
+.cites td {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.cites tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.cites thead th {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 400;
+}
+
+.cites tbody th {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.cites-value,
+.cites-source {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.cites-value {
+  color: var(--ink-strong);
+}
+
+.cites-source,
+.cites details {
+  font-size: var(--fs-small);
+}
+
+.cites-missing,
+.cites summary {
+  color: var(--muted);
+}
+
+.cites summary {
+  width: fit-content;
+  padding: 3px 0;
+}
+
+.cites summary:hover {
+  color: var(--ink-strong);
+}
+
+/* Below this each row is a block: the company, then one labelled line per column. */
+@media (max-width: 860px) {
+  .cites,
+  .cites tbody,
+  .cites tr {
+    display: block;
+  }
+
+  .cites thead {
+    display: none;
+  }
+
+  .cites tbody tr {
+    padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cites tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .cites tbody th,
+  .cites tbody td {
+    display: block;
+    padding: var(--s1) 0;
+    border-bottom: 0;
+  }
+
+  .cites tbody td {
+    padding-left: 110px;
+  }
+
+  .cites tbody td::before {
+    float: left;
+    margin-left: -110px;
+    color: var(--muted);
+    content: attr(data-label);
+  }
+
+  .cites summary {
+    padding: 10px 0;
+  }
+}

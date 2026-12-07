@@ -1,0 +1,48 @@
+.pairs figcaption {
+  margin-bottom: var(--s2);
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.pairs figcaption span {
+  margin-left: var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 400;
+}
+
+.pairs dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--s3);
+  align-items: center;
+  font-size: var(--fs-small);
+}
+
+.pairs dt.exa:not(:first-child),
+.pairs dt.exa:not(:first-child) + dd {
+  margin-top: 10px;
+}
+
+.pairs dd {
+  display: grid;
+  grid-template-columns: 1fr 52px;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.pairs-track span {
+  display: block;
+  height: 14px;
+  background: var(--bar-other);
+}
+
+.pairs .linkup .pairs-track span {
+  background: var(--orange);
+}
+
+.pairs-value {
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

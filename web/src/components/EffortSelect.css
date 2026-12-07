@@ -1,0 +1,26 @@
+.effort {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+}
+
+.effort select {
+  min-height: 40px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  color: var(--ink-strong);
+}
+
+.effort select:hover {
+  border-color: var(--muted);
+}
+
+@media (max-width: 860px) {
+  .effort select {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+}

@@ -1,0 +1,87 @@
+.bench {
+  max-width: var(--column-wide);
+  margin: 0 auto;
+}
+
+.bench h1 {
+  font: 400 var(--fs-title) / 1.15 var(--font-display);
+}
+
+.bench h2 {
+  font-size: var(--fs-value);
+  line-height: 1.3;
+}
+
+.bench-finding {
+  margin-top: var(--s4);
+  color: var(--ink-strong);
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+
+.bench-headline {
+  max-width: 75ch;
+}
+
+.bench-set {
+  margin-top: var(--s7);
+}
+
+.bench-about,
+.bench-source {
+  color: var(--muted);
+}
+
+.bench-source {
+  margin-top: var(--s2);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+
+.bench-charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s5) var(--s7);
+  margin: var(--s4) 0 var(--s5);
+}
+
+.bench-why {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s6) var(--s7);
+  margin-top: var(--s7);
+}
+
+.bench-why p {
+  margin: var(--s1) 0 var(--s4);
+  color: var(--muted);
+}
+
+.bench-points li {
+  padding: var(--s2) 0;
+}
+
+.bench-causes li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--s4);
+  padding: var(--s2) 0;
+}
+
+.bench-count {
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.bench-bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  background: var(--orange);
+}
+
+@media (max-width: 860px) {
+  .bench-charts,
+  .bench-why {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,38 @@
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.app-main {
+  min-width: 0;
+  padding: var(--s7) var(--s6) var(--s8);
+}
+
+.app-main:focus {
+  outline: none; /* only the skip link moves focus here */
+}
+
+.app-skip {
+  position: absolute;
+  z-index: 3;
+  top: var(--s2);
+  left: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  transform: translateY(-200%);
+}
+
+.app-skip:focus {
+  transform: none;
+}
+
+@media (max-width: 860px) {
+  .app {
+    display: block;
+  }
+
+  .app-main {
+    padding: var(--s5) var(--s4) var(--s7);
+  }
+}

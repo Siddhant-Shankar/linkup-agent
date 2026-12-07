@@ -1,0 +1,63 @@
+/* Palette read from linkup.so's public stylesheet on 2026-12-06. Its Season typefaces are commercial,
+   so two open ones (SIL OFL, licences in fonts/) stand in: Hedvig Letters Serif and Schibsted Grotesk. */
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  src: url('./fonts/hedvig-letters-serif.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('./fonts/schibsted-grotesk.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  /* linkup.so */
+  --ground: #f8f8f8;
+  --ink: #2f2f2f;
+  --ink-strong: #000;
+  --on-ink: #ececec;
+  --orange: #eb653f;
+  --sage: #7ca994;
+  --link: #0063ba;
+
+  /* steps between them */
+  --surface: #fff;
+  --muted: #636363;
+  --active: #ebebeb;
+  --hover: #f1f1f1;
+  --rule: #ededed;
+  --border: #e2e2e2;
+  --control: #c9c9c9;
+  --bar-other: #b4b4b4;
+  --mark: #fbdcd2;       /* orange, pale: the value inside its quote */
+  --sage-pale: #e3eee9;
+  --sage-ink: #234236;
+  --error-pale: #fdebe7;
+  --error-ink: #8c2a12;
+
+  --font: 'Schibsted Grotesk', system-ui, sans-serif;
+  --font-display: 'Hedvig Letters Serif', Georgia, serif;
+  --fs-small: 0.8125rem;
+  --fs-body: 0.9375rem;
+  --fs-lead: 1.125rem;
+  --fs-value: 1.375rem;
+  --fs-title: 2rem;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 72px;
+
+  --radius: 8px;
+  --radius-large: 16px;
+  --sidebar: 256px;
+  --column: 720px;
+  --column-wide: 1040px;
+  --shadow-float: 0 6px 24px rgb(0 0 0 / 0.07);
+}
