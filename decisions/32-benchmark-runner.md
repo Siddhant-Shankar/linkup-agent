@@ -15,7 +15,7 @@ Built 2026-12-06 at Sidhant's request. Implements decisions 4, 11, 15 (partly), 
 ## Scoring (decision 26, as built)
 
 1. **Rule scorer first.** It normalises case, accents, punctuation and company-form words, and parses numbers and dates. The `accept` alternatives in Set B's gold notes count as matches.
-   - It decides **right** on an exact normalised match, and also when both the key and the answer are null.
+   - It decides **right** on an exact normalised match, and also when both the key and the answer are null. A run that failed or timed out scores 0 and counts as blank on every field, null keys included (added 2026-12-06; no committed run had failed).
    - It decides **wrong** only for a blank, or when a year, integer or date differs and the notes allow no tolerance.
    - Everything else goes to the judge.
 2. **Blind judge:** Claude Opus 5.5 at effort low, pinned for the sweep. The prompt was written by Opus and sits in `bench/judge.py`, for the README.

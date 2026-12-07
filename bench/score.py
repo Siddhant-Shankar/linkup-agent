@@ -544,7 +544,9 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
                             continue
                         v = vals[agent][f.path]
                         row["value"] = v
-                        score, why = rule_score(f, v)
+                        # A run with no output found nothing out, so its blanks are never "not found, as expected".
+                        failed = not _completed(rec)
+                        score, why = (0.0, "run failed") if failed else rule_score(f, v)
                         urls, ftype = _cites(task, rec, f.path)
                         meta[id(row)] = {"field": f, "urls": urls, "ftype": ftype, "task": task, "why": why}
                         if score is None:
@@ -553,7 +555,7 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
                                 g = groups.setdefault((task.key, effort), {"agents": vals, "open": {}})
                                 g["open"].setdefault(agent, []).append(f.path)
                         else:
-                            row["method"], row["score"] = "rule", score
+                            row["method"], row["score"] = "run_failed" if failed else "rule", score
 
     judgments: list[dict] = []
     judge_cost = Decimal(0)
@@ -587,6 +589,9 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
         await asyncio.gather(*(one(u) for u in want))
     for row in rows:
         if row["method"] == "no_run":
+            continue
+        if row["method"] == "run_failed":   # no answer, so no answer type: calibration gives it no credit
+            row["status"] = "blank"
             continue
         m = meta[id(row)]
         urls = m["urls"]

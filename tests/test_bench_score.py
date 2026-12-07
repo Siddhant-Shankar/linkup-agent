@@ -100,6 +100,21 @@ def test_values_for_not_completed_is_none():
     assert S.values_for(t, r) == {"ceo": None, "hq": None}
 
 
+@pytest.mark.parametrize("status", ["failed", "timed_out", "error"])
+async def test_a_failed_run_gets_no_credit_for_not_found_fields(status):
+    t = scalar_task(gold={"ceo": "Tim Cook", "berlin_staff": None})
+    nulls = {"ceo": None, "berlin_staff": None}
+    recs = [rec(t, "exa", nulls), rec(t, "linkup", nulls, status=status)]
+    rows, _, _ = await S.score_records(recs, [t])
+    by = {(r["agent"], r["path"]): r for r in rows}
+    assert by[("exa", "berlin_staff")]["score"] == 1.0                  # an honest null from a finished run
+    for path in nulls:
+        r = by[("linkup", path)]
+        assert (r["score"], r["status"], r["method"], r["answer_type"]) == (0.0, "blank", "run_failed", None)
+    exa, ours = S.summarize(rows, recs)["sets"]["A"]
+    assert (exa["right"], exa["calibration"]) == (1, 0.5) and (ours["right"], ours["calibration"]) == (0, 0.0)
+
+
 def test_cited_urls_ours_and_exa_grounding():
     t = table_task()
     rows = [{"company": "Gamma", "ceo": "Cy Dunn"}, {"company": "Alpha", "ceo": "Ann Lee"},
