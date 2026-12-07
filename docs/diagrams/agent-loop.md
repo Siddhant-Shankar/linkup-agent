@@ -11,7 +11,7 @@ Package `src/lagent/`. **Each box is one Python file.** Its first line says whet
 ```mermaid
 flowchart TD
     ENTRY["cli.py / bench runner"]
-    AGENT["agent.py : functions<br/>run(params, on_event)<br/>answer_question(ctx)<br/>loop(ctx, messages)<br/>dataclass RunContext"]
+    AGENT["agent.py : functions<br/>run(params, on_event)<br/>answer_question(ctx)<br/>loop(ctx)<br/>(RunContext, LoopState in context.py)"]
     CONFIG["config.py : dataclass Tier<br/>TIERS, tier_for(effort)<br/>table_cap(effort)"]
     TABLE["table.py : functions<br/>fill_table(ctx)<br/>chunk_rows(rows, size=5)<br/>batch_chunk(chunk, ctx)<br/>gap_list(cells)<br/>fill_row_gaps(gap, ctx)"]
     GATE["gate.py : functions<br/>check_submission(sub, state, tier)"]
@@ -50,7 +50,7 @@ flowchart TD
     LLM -->|"llm_call events"| TRACE
 ```
 
-`RunContext` (in `agent`) carries one run's state: `params`, `tier`, `ledger`, `store` (PageStore), `tracer`, `llm`, `linkup`, and the loop flags `queries_tried`, `dated_search_done`, `pushbacks_used`, `nudged`, `repaired`. The table path makes one `RunContext` per table, so rows share the ledger and the page store.
+`RunContext` (in `context.py`, so tools, gate and agent can share it without import cycles) carries one run's state: `params`, `tier`, `ledger`, `store` (PageStore), `tracer`, `llm`, `linkup`, and the loop flags `queries_tried`, `dated_search_done`, `pushbacks_used`, `nudged`, `repaired`. The table path makes one `RunContext` per table, so rows share the ledger and the page store.
 
 Trace event kinds: `llm_call`, `tool_call`, `budget`, `trim`, `reader`, `gate`, `verify`. The `trim` event (T2) records what `reader.trim` cut from a page at low effort, so a fact lost in the cut shows up as a reading error in the disagreement labels (decision 15).
 
@@ -147,8 +147,9 @@ flowchart TD
 
     VER --> VQ{"report.failed?"}
     VQ -->|"no"| DONE
-    VQ -->|"yes, tier.repair_turn,<br/>not ctx.repaired, budget left"| REP["append prompts.repair(report)<br/>ctx.repaired = True"] --> TURN
-    VQ -->|"yes, otherwise"| NULLIFY["failed fields: value null,<br/>field_type not_found, reason 'unverified'"] --> DONE
+    VQ -->|"yes, low, once, worst case fits:<br/>one turn, no tools (decision 34)"| REPQ["_repair_quotes: new url and quote only,<br/>verify.verify_field again"] --> NULLIFY
+    VQ -->|"yes, medium or high,<br/>not ctx.repaired, budget left"| REP["append prompts.repair(report)<br/>ctx.repaired = True"] --> TURN
+    VQ -->|"yes, otherwise"| NULLIFY["fields still failing: value null,<br/>field_type not_found, reason 'unverified'"] --> DONE
     ALLNULL --> DONE
     DONE(["return sub, then agent.run calls shape.build_result"])
 ```
@@ -156,7 +157,7 @@ flowchart TD
 `gate.check_submission` pushes back, once per reason, when:
 
 - **T7:** a field is `not_found` but the minimum wasn't tried. At low that means the seed search plus one rewrite, in the task's language when it isn't English. At medium and high it also means one primary-source query (a company register, the official site, a filing).
-- **T4:** a "current" or "latest" field has no search with `from_date` 12 months back.
+- **T4:** a "current" or "latest" field has no search with `from_date` 12 months back, and no cited source is dated within the last 12 months (decision 29).
 - **T4, high only:** a field rests on one source, an undated page, or a non-primary source.
 
 ## 4. `tools.execute_all`: guard, Linkup, reader
@@ -223,7 +224,8 @@ flowchart TD
 | `params` | the whole request: all rows, the schema | that row only: the entity and its missing fields |
 | `tier` | `tier_for(effort)` | the same object |
 | `ledger` | `Ledger(cap = table_cap(effort))`, the table's only budget | `table_ctx.ledger.child(row caps)`: its own search and fetch counts, every dollar charged to the table ledger |
-| `store`, `tracer`, `llm`, `linkup` | created once | the same objects, by reference |
+| `store`, `linkup` | created once | the same objects, by reference |
+| `tracer`, `llm` | created once | `tracer.child(i)`, and a new `LLM` on the row ledger sharing the Anthropic client (decision 30) |
 | `state` | unused: the batch stage has no conversation | a fresh `LoopState()`: its own messages, queries tried, nudge and push-back flags |
 | `row_index` | `None` | `i`; every trace event carries it, so each cell maps to `field_answers.row_id` |
 
@@ -240,7 +242,7 @@ flowchart TD
 | 80% of any cap | `ledger.near_limit()` adds `WRAP_UP` | the answer, usually one turn later |
 | Turn cap, 85% of the clock, or $ left at the reserve | `ledger.must_stop()` adds `FINAL_TURN` | one last turn where only `submit_answer` is allowed |
 | No `submit_answer` after one nudge, `max_tokens`, `refusal` | `agent.loop` | `Submission.all_null(reason)` |
-| A field fails the verifier | `verify.verify_submission` | one repair turn at medium and high, else null with reason `unverified` |
+| A field fails the verifier | `verify.verify_submission` | one repair turn (at low: a better quote only, no tools), else null with reason `unverified` |
 
 The $ cap is never crossed. `ledger.admit` runs before every Linkup call, `llm.turn` checks the reserve before every Claude call, and the reserve (about 1.5 times the last turn's cost) pays for the final turn.
 

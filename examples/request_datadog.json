@@ -1,0 +1,14 @@
+{
+  "query": "Who is the CEO of Datadog, where is it headquartered, and approximately how many employees does it have?",
+  "effort": "low",
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ceo": {"type": ["string", "null"], "description": "Full name of the current CEO"},
+      "hq_city": {"type": ["string", "null"], "description": "City of the headquarters"},
+      "employees": {"type": ["integer", "null"], "description": "Approximate number of employees"}
+    },
+    "required": ["ceo", "hq_city", "employees"],
+    "additionalProperties": false
+  }
+}

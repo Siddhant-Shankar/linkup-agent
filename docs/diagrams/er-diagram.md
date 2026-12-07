@@ -91,6 +91,8 @@ erDiagram
         citation_status citation_status "enum"
         bigint page_id FK "null when uncited"
         text quote
+        text url "cited URL, also for snippet quotes (0006)"
+        text reason "why not_found, or an estimate's basis (0006)"
     }
 ```
 
@@ -102,9 +104,9 @@ erDiagram
 | `agent_kind` | `linkup`, `exa` |
 | `run_status` | `queued`, `running`, `succeeded`, `failed`, `cancelled`, `budget_exceeded`, `timed_out` |
 | `run_origin` | `cli`, `web`, `bench` |
-| `step_kind` | `search`, `fetch`, `llm_call`, `verify`, `agent_call` |
+| `step_kind` | `search`, `fetch`, `llm_call`, `verify`, `agent_call`, `trim`, `reader`, `gate`, `budget`, `table`, `run_start`, `run_end` |
 | `answer_type` | `sourced_fact`, `labeled_estimate`, `unsupported`, `not_found` |
-| `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `not_checked` |
+| `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `value_not_in_quote`, `not_checked` |
 | `field_type` | `string`, `number`, `integer`, `boolean`, `date` |
 
 ## What the diagram can't show

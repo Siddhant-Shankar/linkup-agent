@@ -35,13 +35,13 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
 - **Picked:** both.
   - After each fetch, `reader.keep_verbatim` drops any reader quote that is not on the page, so the model only ever sees real quotes.
   - At submit, `verify.verify_submission` checks every sourced field: the URL was seen in this run, the quote is on that page, and the value's digits are inside the quote.
-  - One repair turn at medium and high. Anything still failing becomes null with reason `unverified`.
+  - One repair turn at medium and high. Anything still failing becomes null with reason `unverified`. **Amended by [decision 34](34-low-repair-turn.md):** low also gets one turn, for a better quote only.
 - **Why:** the checks are plain code and cost nothing. The repair turn is the costly part, so there is only one, at the end.
 
 ## T4. Stop at the first sourced answer, with two checks
 
 - **Picked:** stop as soon as every field is sourced. Two exceptions, enforced by `gate.check_submission`, each pushing back at most once:
-  1. **Every tier:** a "current" or "latest" field needs one search with `from_date` 12 months back.
+  1. **Every tier:** a "current" or "latest" field needs one search with `from_date` 12 months back. **Amended by [decision 29](29-fresh-cited-source.md):** a cited source that search results date within the last 12 months meets this check.
   2. **High only:** a field resting on one source, an undated page or a non-primary source gets one more search.
 - Budget is never spent just because it is left.
 - **Why:** cost per correct answer is the headline. Stale answers were Exa's main losses in the probes (Baxter, N26, #17), so freshness is where confirming pays.

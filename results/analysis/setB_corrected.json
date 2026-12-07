@@ -1,0 +1,98 @@
+{
+  "exa low": {
+    "frozen": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 335,
+      "partial": 2,
+      "wrong": 31,
+      "blank": 3,
+      "tasks_right": 19,
+      "cost_usd": 0.75,
+      "cost_per_correct_task": 0.039473684210526314
+    },
+    "corrected": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 338,
+      "partial": 2,
+      "wrong": 28,
+      "blank": 3,
+      "tasks_right": 19,
+      "cost_usd": 0.75,
+      "cost_per_correct_task": 0.039473684210526314
+    }
+  },
+  "exa medium": {
+    "frozen": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 350,
+      "partial": 2,
+      "wrong": 19,
+      "blank": 0,
+      "tasks_right": 20,
+      "cost_usd": 3.0,
+      "cost_per_correct_task": 0.15
+    },
+    "corrected": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 353,
+      "partial": 2,
+      "wrong": 16,
+      "blank": 0,
+      "tasks_right": 20,
+      "cost_usd": 3.0,
+      "cost_per_correct_task": 0.15
+    }
+  },
+  "linkup low": {
+    "frozen": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 306,
+      "partial": 0,
+      "wrong": 25,
+      "blank": 40,
+      "tasks_right": 13,
+      "cost_usd": 0.7118291,
+      "cost_per_correct_task": 0.054756084615384615
+    },
+    "corrected": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 307,
+      "partial": 0,
+      "wrong": 24,
+      "blank": 40,
+      "tasks_right": 13,
+      "cost_usd": 0.7118291,
+      "cost_per_correct_task": 0.054756084615384615
+    }
+  },
+  "linkup medium": {
+    "frozen": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 312,
+      "partial": 0,
+      "wrong": 28,
+      "blank": 31,
+      "tasks_right": 15,
+      "cost_usd": 2.6479112750000002,
+      "cost_per_correct_task": 0.17652741833333335
+    },
+    "corrected": {
+      "tasks": 30,
+      "fields": 371,
+      "right": 312,
+      "partial": 0,
+      "wrong": 28,
+      "blank": 31,
+      "tasks_right": 15,
+      "cost_usd": 2.6479112750000002,
+      "cost_per_correct_task": 0.17652741833333335
+    }
+  }
+}

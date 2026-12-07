@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","isBuiltIn":true,"skillDenies":{"rules":["Agent(web-fetch)"],"launch":"named_model"},"description":"Build gate.py with tests","toolUseId":"toolu_014Hr2j4yjTGYGFUrVaYdEbW","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"sonnet","pickedEffortModel":"claude-opus-5-5","finished":true}

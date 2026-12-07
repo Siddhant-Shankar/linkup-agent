@@ -1,6 +1,8 @@
 # Decision 24: Storage is Postgres with Alembic, typed columns and normalised tables
 
-Decided 2026-12-05 by Sidhant. **This is a standing rule:** it applies to every table we add later, the benchmark tables included. It replaces the earlier version of this decision (Postgres with a JSONL fallback, 12 tables with `jsonb` columns, plain SQL migrations); git history keeps that version.
+Decided 2026-12-05 by Sidhant. **Amended 2026-12-06** (Sidhant) to cover migrations 0005 and 0006 and decision 28's fifth citation status; what was built is in [decision 31](31-storage-as-built.md).
+
+**This is a standing rule:** it applies to every table we add later, the benchmark tables included. It replaces the earlier version of this decision (Postgres with a JSONL fallback, 12 tables with `jsonb` columns, plain SQL migrations); git history keeps that version.
 
 Diagrams:
 
@@ -24,9 +26,9 @@ Diagrams:
 | `agent_kind` | `linkup`, `exa` |
 | `run_status` | `queued`, `running`, `succeeded`, `failed`, `cancelled`, `budget_exceeded`, `timed_out` |
 | `run_origin` | `cli`, `web`, `bench` |
-| `step_kind` | `search`, `fetch`, `llm_call`, `verify`, `agent_call` |
+| `step_kind` | `search`, `fetch`, `llm_call`, `verify`, `agent_call`, and the harness events `trim`, `reader`, `gate`, `budget`, `table`, `run_start`, `run_end` (migration 0005) |
 | `answer_type` | `sourced_fact`, `labeled_estimate`, `unsupported`, `not_found` |
-| `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `not_checked` |
+| `citation_status` | `verified`, `url_not_seen`, `quote_not_on_page`, `value_not_in_quote` (decision 28), `not_checked` |
 | `field_type` | `string`, `number`, `integer`, `boolean`, `date` |
 
 ## Tables
@@ -41,7 +43,7 @@ Diagrams:
 | `trace_steps` | `run_id`, `seq`, `kind`, `model_id` (nullable), `started_at`, `duration_ms`, `cost_usd`, `input_tokens`, `output_tokens`, `payload jsonb` | unique (`run_id`, `seq`); `model_id` → `models` |
 | `pages` | `url`, `content_hash`, `fetched_at`, `text` | unique (`url`, `content_hash`): one row per version of a page |
 | `step_pages` | `step_id`, `page_id` | links a fetch or verify step to the exact page version it read |
-| `field_answers` | `run_id`, `row_id` (nullable), `field_path`, `value`, `answer_type`, `citation_status`, `page_id` (nullable), `quote` | `row_id` → `input_rows`, `page_id` → `pages` |
+| `field_answers` | `run_id`, `row_id` (nullable), `field_path`, `value`, `answer_type`, `citation_status`, `page_id` (nullable), `quote`, `url` (nullable), `reason` (nullable) | `row_id` → `input_rows`, `page_id` → `pages` |
 
 **Benchmark tables come later, under the same rules:** `tasks`, `gold_values`, `scores`. Decisions 25 and 26 name things like `field_scores`, `pair_judgments.label_map` and `bench_runs.judge_model`. Those get redesigned under this rule when we build them; a label map, for example, becomes columns or rows, not `jsonb`.
 
@@ -63,7 +65,13 @@ Diagrams:
 
 6. **Tested before merging:** `alembic upgrade head`, then `alembic downgrade base`, then `alembic upgrade head` again, on a clean database.
 
-**No migrations are written yet.** The first one is written when the build starts.
+**Migrations 0001 to 0006 exist** (decision 31): the eight tables above in four migrations, then two additions.
+
+## Amendment, 2026-12-06: migrations 0005 and 0006
+
+1. **`step_kind` also covers the harness's own events** (0005): `trim`, `reader`, `gate`, `budget`, `table`, `run_start`, `run_end`. The trace records them, and decision 15's reading-error label needs the trim events. Like every step, their details live in `payload`; any cost or duration they carry is a typed column.
+2. **`field_answers.url` and `field_answers.reason`** (0006). `page_id` links only fetched pages, but a citation may quote a search snippet (decision 28), which has no page row, so `url` keeps the cited source. `reason` keeps why a field is `not_found`, or an estimate's basis (decision 23).
+3. **`citation_status` has five values from the first migration,** with `value_not_in_quote` (decision 28).
 
 ## Why
 

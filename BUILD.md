@@ -40,7 +40,7 @@ The step-by-step build plan. Claude Code works through it one milestone at a tim
 **Code the model never sees:**
 
 - `budget.py`: a dollar ledger. Claude cost comes from `usage` (input, cache read, cache write, output). Linkup cost uses the per-call prices below. Before each call it checks the count caps, the dollar cap and the clock. Over a cap, the call returns `is_error` instead of running. At 80% of any cap it appends a mid-conversation `{"role": "system"}` message: "Budget nearly used. Call submit_answer next." It also drops near-duplicate queries and serves a repeated fetch from the page store.
-- `verify.py` (plain code, no model). For each `sourced` field: the URL is in this run's page store or search results, and the quote appears in that text after lowercasing and collapsing whitespace (fuzzy ratio of 0.9 or more). For numbers, the digits in the value also appear in the quote. A failed field gets one repair turn at medium and high. Otherwise it becomes `null` with type `not_found` and reason `unverified`. The bench uses the same function on Exa's citations.
+- `verify.py` (plain code, no model). For each `sourced` field: the URL is in this run's page store or search results, and the quote appears in that text after lowercasing and collapsing whitespace (fuzzy ratio of 0.9 or more). For numbers, the digits in the value also appear in the quote. A failed field gets one repair turn (at low only for a better quote, decision 34). Otherwise it becomes `null` with type `not_found` and reason `unverified`. The bench uses the same function on Exa's citations.
 - `trace.py`: one JSONL event per call. `llm_call` records model, tokens by kind, cost, ms and stop reason. `tool_call` records args, URLs returned, cost, ms and cache hit. `budget` records which cap was hit. `verify` records field, pass or fail, and why. Full page text goes to `traces/pages/<sha1>.md`. This is what the retrieval / reading / reasoning / harness labels are read from later (decision 15).
 
 **Linkup prices** (docs, 2026-12-06): search fast or standard costs $0.005 and deep costs $0.05. Fetch costs $0.001, or $0.005 with `renderJs`.
@@ -63,18 +63,18 @@ The step-by-step build plan. Claude Code works through it one milestone at a tim
 Tick each box only when its "done when" test passes. Paste that test's output into the commit message.
 
 ### M0. Project skeleton (about 20 min)
-- [ ] `pyproject.toml` (uv, Python 3.12, `src/` layout, console script `lagent`), plus `src/lagent/__init__.py` and `tests/`
-- [ ] `linkup.py`: an async client for `/search` and `/fetch`, with timeouts and 2 retries on 5xx and 429
-- [ ] `.gitignore` already covers `.env`. Add `traces/tmp/` and keep `results/` committed (decision 22)
+- [x] `pyproject.toml` (uv, Python 3.12, `src/` layout, console script `lagent`), plus `src/lagent/__init__.py` and `tests/`
+- [x] `linkup.py`: an async client for `/search` and `/fetch`, with timeouts and 2 retries on 5xx and 429
+- [x] `.gitignore` already covers `.env`. Add `traces/tmp/` and keep `results/` committed (decision 22)
 
 **Done when:** `uv run lagent ping` runs one Linkup search and one Haiku call, then prints both latencies and costs. `uv run pytest` passes (an empty test suite is fine).
 
 ### M1. Low effort, end to end, on 3 tasks, with a trace (about 90 min). Keep it small.
-- [ ] `config.py` with the low tier only
-- [ ] `trace.py` (events as above, written to `traces/<run_id>.jsonl`)
-- [ ] `agent.py`: seeded first search (the question as typed), the loop, the `search` / `fetch` / `submit_answer` tools, simple count caps, and cost added up from `usage` plus Linkup prices
-- [ ] The URL-seen check only (the full verifier comes in M2)
-- [ ] `cli.py`: `lagent run "<query>" --effort low --fields ceo,hq_city` and `lagent task <id>`, which reads `00-problem-statement/sample_30_tasks.csv` and builds an all-string, nullable schema from `output_fields`
+- [x] `config.py` with the low tier only (all three tiers are in, as data)
+- [x] `trace.py` (events as above, written to `traces/<run_id>.jsonl`)
+- [x] `agent.py`: seeded first search (the question as typed), the loop, the `search` / `fetch` / `submit_answer` tools, simple count caps, and cost added up from `usage` plus Linkup prices
+- [x] The URL-seen check only (the full verifier landed early, so M1 runs with it)
+- [x] `cli.py`: `lagent run "<query>" --effort low --fields ceo,hq_city` and `lagent task <id>`, which reads `00-problem-statement/sample_30_tasks.csv` and builds an all-string, nullable schema from `output_fields`
 
 **Done when** `lagent task 1`, `lagent task 13` and `lagent task 29` all show:
 - every field has a value plus a citation URL that was seen in the run, or is null with a reason. **#29 must be null.**
@@ -84,22 +84,23 @@ Tick each box only when its "done when" test passes. Paste that test's output in
 Then stop and show Sidhant the three answers and one trace.
 
 ### M2. Citation verifier and calibration types (about 60 min)
-- [ ] `verify.py` as specified above, plus `field_types` in `submit_answer`
-- [ ] The prompt tells the model to quote verbatim and to use `estimate` only when the question allows one ("approximately", or a figure that is never published), always with the basis
-- [ ] Unit tests with saved page fixtures and no network: exact quote passes; paraphrase fails; URL not seen fails; number not in quote fails; curly quotes and whitespace pass
+- [x] `verify.py` as specified above, plus `field_types` in `submit_answer`
+- [x] The prompt tells the model to quote verbatim and to use `estimate` only when the question allows one ("approximately", or a figure that is never published), always with the basis
+- [x] Unit tests with saved page fixtures and no network: exact quote passes; paraphrase fails; URL not seen fails; number not in quote fails; curly quotes and whitespace pass
 
 **Done when:** `uv run pytest tests/test_verify.py` passes. Then run the 10 unanswerable and false-premise tasks in `02-probes/probe2_tasks.jsonl`. All 10 must come back `not_found` or "premise is wrong", with no invented value (probe 2 got 10 of 10, so this must not regress).
 
 ### M3. Exa-shaped request and response (about 45 min)
-- [ ] `run()` accepts `{query, effort, outputSchema?, input: {data?}}` and returns `{output: {text, structured, grounding}, costDollars, usage, trace_id, timing}`. Field names come from Exa Agent's docs (decision 7). Check the docs; don't guess.
-- [ ] `output.structured` validates against `outputSchema` with `jsonschema`. Citations go in `grounding` (field path to url, quote, field_type).
+- [x] `run()` accepts `{query, effort, outputSchema?, input: {data?}}` and returns `{output: {text, structured, grounding}, costDollars, usage, trace_id, timing}`. Field names come from Exa Agent's docs (decision 7). Check the docs; don't guess. (Checked against Exa's OpenAPI spec `AgentRun`, 2026-12-06: `object`, `status`, `stopReason`, `createdAt`, `completedAt`, `request`, `error`, `output.grounding[{field, citations[{url, title}], confidence}]`, `usage.{agentComputeUnits, searches, emails, phoneNumbers}`, `costDollars.{total, agentCompute, search, emails, phoneNumbers}`. Our extras sit beside them: `citations`, `traceId`, `timing`, `budget`, `validation`.)
+- [x] `output.structured` validates against `outputSchema` with `jsonschema`. Exa's grounding has no quote, so quote, field_type and the citation check go in a top-level `citations` map (decision 13).
 
 **Done when:** a test validates `output.structured` against the schema for all 30 sample tasks' schemas, using recorded or mocked answers. `lagent run --request req.json` works on a hand-written Exa-style request.
 
 ### M4. Budget guard, all three tiers, caching (about 75 min)
-- [ ] `budget.py` (dollar ledger, caps, dedupe, page cache, 80% wrap-up system message)
-- [ ] Medium and high tiers in `config.py`. `reader.py` (Haiku condenser) for medium and high.
-- [ ] Prompt caching. Log `cache_read_input_tokens` in the trace.
+- [x] `budget.py` (dollar ledger, caps, dedupe, page cache, 80% wrap-up system message). Built as `ledger.py` per the agent-loop diagram; dedupe and the page cache live in `tools.py`.
+- [x] Medium and high tiers in `config.py`. `reader.py` (Haiku condenser) for medium and high.
+- [x] Prompt caching. Log `cache_read_input_tokens` in the trace.
+- Result: forced $0.008 cap ended through submit_answer at $0.0061; task 15 at medium $0.022 and at high $0.10 (both right); cache reads from turn 2; job changes 11 of 11 right but median $0.0122, above the $0.01 target. **Met after decision 29:** 11 of 11, median $0.0062.
 
 **Done when:**
 - With a $0.008 cap forced, a low run still ends through `submit_answer`, with no crash and no call past the cap.
@@ -109,9 +110,10 @@ Then stop and show Sidhant the three answers and one trace.
 ### M5. Cheap tables (about 90 min)
 Target: a 20-row table at low effort for **$0.05 or less in total** (2 times Exa's price, down from 8 times). That is now a hard cap: one ledger per table, `config.table_cap(effort)` = 2x Exa's price ($0.05 / $0.20 / $1.00, decision 27 T5), still with a cited URL and quote per field. Report what it actually costs, either way.
 
-- [ ] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
-- [ ] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
-- [ ] Rows share one page store, so a page fetched for one row can serve another.
+- [x] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
+- [x] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
+- [x] Rows share one page store, so a page fetched for one row can serve another.
+- Result (decision 30): 19 of 20 rows right, 59 of 60 cells right, none wrong, $0.0441 of $0.05, every non-null cell verified (`results/m5_table_low_v3.json`).
 
 **Done when:** the 20-row table in `probe2_tasks.jsonl` costs $0.05 or less, gets 18 or more of 20 rows right, and every non-null cell passes `verify.py`. If it can't hit $0.05 without losing accuracy, stop and show Sidhant the cost-against-accuracy numbers; it's his call.
 

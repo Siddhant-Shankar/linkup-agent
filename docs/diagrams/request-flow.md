@@ -36,7 +36,8 @@ flowchart TD
     VERIFY --> STEP_VER[("insert trace_steps kind verify<br/>insert step_pages")]
     STEP_VER --> REPAIR{"Failed fields?"}
     REPAIR -->|"medium/high, once"| TURN
-    REPAIR -->|"none, or low"| NULLIFY["Unverified field becomes null<br/>answer_type not_found"]
+    REPAIR -->|"low, once"| QUOTE["One turn, no tools:<br/>a better quote, checked again"] --> NULLIFY
+    REPAIR -->|"none"| NULLIFY["Unverified field becomes null<br/>answer_type not_found"]
     NULLIFY --> SCHEMA["Validate output.structured<br/>against the caller's schema"]
     SCHEMA --> SHAPE["Build Exa-shaped response<br/>output.text, structured, grounding,<br/>costDollars, usage, stopReason"]
     SHAPE --> REC1[("insert field_answers:<br/>value, answer_type, citation_status, page_id, quote<br/>update runs: status, totals, finished_at")]

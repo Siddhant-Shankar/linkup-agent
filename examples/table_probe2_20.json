@@ -1,0 +1,113 @@
+{
+  "query": "For each company in the input, give its current CEO (both names as 'A and B' if it has co-CEOs), the city of its headquarters, and the year it was founded. Return one row per input company, in the same order.",
+  "effort": "low",
+  "input": {
+    "data": [
+      {
+        "company": "Mistral AI"
+      },
+      {
+        "company": "Hugging Face"
+      },
+      {
+        "company": "DeepL"
+      },
+      {
+        "company": "Aleph Alpha"
+      },
+      {
+        "company": "Synthesia"
+      },
+      {
+        "company": "ElevenLabs"
+      },
+      {
+        "company": "Photoroom"
+      },
+      {
+        "company": "Pigment"
+      },
+      {
+        "company": "Qonto"
+      },
+      {
+        "company": "Alan (French health insurer)"
+      },
+      {
+        "company": "Doctolib"
+      },
+      {
+        "company": "Contentsquare"
+      },
+      {
+        "company": "Celonis"
+      },
+      {
+        "company": "Personio"
+      },
+      {
+        "company": "N26"
+      },
+      {
+        "company": "Klarna"
+      },
+      {
+        "company": "Revolut"
+      },
+      {
+        "company": "Wise (formerly TransferWise)"
+      },
+      {
+        "company": "Helsing"
+      },
+      {
+        "company": "Black Forest Labs"
+      }
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "rows"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "rows": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "company",
+            "ceo",
+            "hq_city",
+            "founded_year"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "company": {
+              "type": "string"
+            },
+            "ceo": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hq_city": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "founded_year": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","isBuiltIn":true,"skillDenies":{"rules":["Agent(web-fetch)"],"launch":"named_model"},"description":"Build CLI run/task/batch","toolUseId":"toolu_01F72QXWGJSa5cmea8jqrXD9","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"sonnet","pickedEffortModel":"claude-opus-5-5","finished":true}

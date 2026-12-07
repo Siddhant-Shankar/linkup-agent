@@ -1,0 +1,1 @@
+{"agentType":"builder","isBuiltIn":false,"skillDenies":{"rules":["Agent(web-fetch)"],"launch":"named_model"},"description":"DB run recorder and CLI wiring","toolUseId":"toolu_01BhpYmDCM29559fKc2WNt54","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"sonnet","pickedEffortModel":"claude-opus-5-5","finished":true}
