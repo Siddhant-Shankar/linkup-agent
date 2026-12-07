@@ -21,7 +21,6 @@
 .key-form button {
   min-height: 44px;
   border: 1px solid var(--control);
-  border-radius: var(--radius);
   background: var(--surface);
 }
 

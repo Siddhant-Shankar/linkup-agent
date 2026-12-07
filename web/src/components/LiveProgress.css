@@ -21,8 +21,7 @@
 .progress-dot {
   width: 10px;
   height: 10px;
-  border-radius: 50%;
-  background: var(--orange);
+  background: var(--sage);
   animation: progress-pulse 1.4s ease-in-out infinite alternate;
 }
 

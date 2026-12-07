@@ -42,6 +42,7 @@ export function App() {
   return (
     <div className="app">
       <a className="app-skip" href="#main">Skip to content</a>
+      <p className="app-banner">An independent demo built on Linkup’s API. Not a Linkup product.</p>
       <Sidebar
         tab={tab}
         runs={runs}

@@ -17,7 +17,6 @@
 .message-error {
   margin-top: var(--s5);
   padding: var(--s3) var(--s4);
-  border-radius: var(--radius);
   background: var(--error-pale);
   color: var(--error-ink);
 }

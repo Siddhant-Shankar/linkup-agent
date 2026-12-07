@@ -12,6 +12,13 @@
   font-display: swap;
 }
 
+/* DM Mono is open and is the mono linkup.so uses. */
+@font-face {
+  font-family: 'DM Mono';
+  src: url('./fonts/dm-mono.woff2') format('woff2');
+  font-display: swap;
+}
+
 :root {
   /* linkup.so */
   --ground: #f8f8f8;
@@ -25,20 +32,22 @@
   /* steps between them */
   --surface: #fff;
   --muted: #636363;
-  --active: #ebebeb;
-  --hover: #f1f1f1;
-  --rule: #ededed;
-  --border: #e2e2e2;
-  --control: #c9c9c9;
-  --bar-other: #b4b4b4;
-  --mark: #fbdcd2;       /* orange, pale: the value inside its quote */
-  --sage-pale: #e3eee9;
-  --sage-ink: #234236;
+  --active: #dfeae5;
+  --hover: #eeeeee;
+  --rule: #e3e3e3;
+  --border: #a1a1a1;     /* linkup.so outlines its boxes in this grey */
+  --control: #757575;
+  --bar-other: #575757;  /* Exa; linkup.so's dark grey button */
+  --mark: #cfe2d9;       /* sage, pale: the value inside its quote */
+  --sage-hover: #93bba8;
+  --sage-pale: #e6f0eb;
+  --sage-ink: #1f3d32;
   --error-pale: #fdebe7;
   --error-ink: #8c2a12;
 
   --font: 'Instrument Sans',system-ui, sans-serif;
   --font-display: 'Hedvig Letters Serif', Georgia, serif;
+  --font-mono: 'DM Mono', ui-monospace, monospace;
   --fs-small: 0.8125rem;
   --fs-body: 0.9375rem;
   --fs-lead: 1.125rem;
@@ -54,10 +63,7 @@
   --s7: 48px;
   --s8: 72px;
 
-  --radius: 8px;
-  --radius-large: 16px;
-  --sidebar: 256px;
+  --sidebar: 272px;
   --column: 720px;
-  --column-wide: 1040px;
-  --shadow-float: 0 6px 24px rgb(0 0 0 / 0.07);
+  --column-wide: 1080px;
 }

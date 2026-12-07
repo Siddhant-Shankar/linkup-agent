@@ -1,12 +1,25 @@
 .app {
+  --banner: 40px;
   display: grid;
   grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  grid-template-rows: var(--banner) 1fr;
   min-height: 100dvh;
+}
+
+.app-banner {
+  display: grid;
+  grid-column: 1 / -1;
+  place-items: center;
+  padding: 0 var(--s4);
+  background: var(--sage);
+  color: var(--ink-strong);
+  text-align: center;
 }
 
 .app-main {
   min-width: 0;
   padding: var(--s7) var(--s6) var(--s8);
+  border-left: 1px solid var(--border);
 }
 
 .app-main:focus {
@@ -32,7 +45,13 @@
     display: block;
   }
 
+  .app-banner {
+    padding: var(--s2) var(--s4);
+    font-size: var(--fs-small);
+  }
+
   .app-main {
     padding: var(--s5) var(--s4) var(--s7);
+    border-left: 0;
   }
 }

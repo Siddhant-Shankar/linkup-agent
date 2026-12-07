@@ -279,6 +279,11 @@ async def test_bench_matches_summary_files(tmp_path):
             for new, old in names.items():
                 assert g[new] == by[(g["agent"], g["effort"])][old], (s["id"], g["agent"], g["effort"], new)
     assert view["win"]["points"]
+    # The page's headline: wherever both got the same number of tasks right, ours cost about a third or less.
+    pairs = [(x, y) for s in view["sets"] for x in s["groups"] for y in s["groups"]
+             if x["agent"] == "exa" and y["agent"] == "linkup" and x["effort"] == y["effort"]]
+    ties = [(x, y) for x, y in pairs if x["tasksRight"] == y["tasksRight"]]
+    assert len(ties) == 3 and all(y["costPerCorrect"] / x["costPerCorrect"] < 0.34 for x, y in ties)
     with open(ROOT / "results" / "analysis" / "setB_losses.csv", encoding="utf-8", newline="") as fh:
         n = len(list(csv.DictReader(fh)))
     assert sum(x["fields"] for x in view["lose"]) == n

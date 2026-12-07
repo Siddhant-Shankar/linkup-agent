@@ -1,7 +1,6 @@
 .bench-table {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -11,7 +10,7 @@
 
 .bench-table th,
 .bench-table td {
-  padding: 9px var(--s3);
+  padding: 10px var(--s4);
   border-bottom: 1px solid var(--rule);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -19,14 +18,9 @@
   white-space: nowrap;
 }
 
-.bench-table tr > :last-child {
-  padding-right: var(--s4);
-}
-
 .bench-table tr > :first-child {
   position: sticky;
   left: 0;
-  padding-left: var(--s4);
   background: var(--surface);
   text-align: left;
 }
@@ -35,26 +29,31 @@
   border-bottom: 0;
 }
 
-.bench-table thead th {
-  color: var(--muted);
-  font-size: var(--fs-small);
+.bench-table thead > tr > * {
+  border-bottom-color: var(--border);
+  font: 400 var(--fs-small) / 1.5 var(--font-mono);
 }
 
-.bench-table thead th.linkup {
-  color: var(--ink-strong);
+/* One line before each effort's pair */
+.bench-table .exa {
+  border-left: 1px solid var(--rule);
 }
 
-.bench-table td.linkup {
+.bench-table td[data-lead='true'] {
   color: var(--ink-strong);
   font-weight: 600;
 }
 
-/* A little air before each effort's pair */
-.bench-table .exa {
-  padding-left: var(--s5);
+.bench-table td.linkup[data-lead='true'] {
+  background: var(--mark);
 }
 
 @media (max-width: 860px) {
+  .bench-table th,
+  .bench-table td {
+    padding-inline: var(--s3);
+  }
+
   .bench-table tr > :first-child {
     min-width: 130px;
     white-space: normal;

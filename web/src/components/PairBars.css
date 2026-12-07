@@ -16,7 +16,7 @@
   grid-template-columns: max-content 1fr;
   gap: 2px var(--s3);
   align-items: center;
-  font-size: var(--fs-small);
+  font: 400 var(--fs-small) / 1.5 var(--font-mono);
 }
 
 .pairs dt.exa:not(:first-child),
@@ -38,7 +38,7 @@
 }
 
 .pairs .linkup .pairs-track span {
-  background: var(--orange);
+  background: var(--sage);
 }
 
 .pairs-value {

@@ -1,36 +1,45 @@
+/* An outlined box with its name in the top row, like the article index on linkup.so */
 .chat-list {
   display: flex;
-  flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: var(--s5) 0 var(--s3);
+  margin: var(--s5) 0 var(--s4);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
 }
 
 .chat-list h2,
 .chat-list p {
-  padding: 0 var(--s2) var(--s2);
+  padding: var(--s3);
+  font: inherit;
+}
+
+.chat-list h2 {
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-list p {
   color: var(--muted);
-  font-size: var(--fs-small);
-  font-weight: 400;
 }
 
 .chat-list ul {
+  padding: var(--s1) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: var(--control) transparent;
+  scrollbar-color: var(--border) transparent;
   scrollbar-width: thin;
 }
 
 .chat-list button {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--s2);
   width: 100%;
-  min-height: 34px;
-  padding: 0 var(--s2);
+  padding: 7px var(--s3);
   border: 0;
-  border-radius: var(--radius);
   background: none;
+  color: var(--muted);
   text-align: left;
 }
 
@@ -40,6 +49,7 @@
 
 .chat-list button:hover {
   background: var(--hover);
+  color: var(--ink-strong);
 }
 
 .chat-list button[aria-current] {
@@ -48,17 +58,18 @@
 }
 
 .chat-list-query {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .chat-list-status {
   flex: none;
-  color: var(--muted);
-  font-size: var(--fs-small);
+  color: var(--sage-ink);
 }
 
 @media (max-width: 860px) {

@@ -26,7 +26,6 @@
 .chat-error {
   margin-top: var(--s4);
   padding: var(--s3) var(--s4);
-  border-radius: var(--radius);
   background: var(--error-pale);
   color: var(--error-ink);
 }
@@ -54,7 +53,6 @@
   min-height: 36px;
   padding: 6px 14px;
   border: 1px solid var(--border);
-  border-radius: 18px;
   background: var(--surface);
   text-align: left;
 }
@@ -79,6 +77,5 @@
 
   .chat-examples button {
     min-height: 44px;
-    border-radius: 22px;
   }
 }

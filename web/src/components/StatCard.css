@@ -1,7 +1,7 @@
 .stat dt,
 .stat dd span {
   color: var(--muted);
-  font-size: var(--fs-small);
+  font: 400 var(--fs-small) / 1.5 var(--font-mono);
 }
 
 .stat dd {

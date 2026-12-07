@@ -104,6 +104,7 @@ export interface BenchGroup {
   costPerCorrect: number | null
   medianMs: number
   p90Ms: number
+  unanswerable: { right: number; fields: number }
 }
 
 export interface BenchSet {

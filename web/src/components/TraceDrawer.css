@@ -4,7 +4,6 @@
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
   background: var(--surface);
   font-size: var(--fs-small);
   scrollbar-color: var(--control) transparent;

@@ -18,7 +18,6 @@
   margin-top: var(--s3);
   padding: 0 var(--s4);
   border: 1px solid var(--control);
-  border-radius: var(--radius);
   background: var(--surface);
   font-weight: 600;
 }

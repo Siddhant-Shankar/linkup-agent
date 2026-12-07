@@ -24,6 +24,13 @@ def _plain(md: str) -> str:
     return md.replace("`", "").replace("**", "").strip()
 
 
+def _group(g: dict) -> dict:
+    """One agent at one effort, with its score on the questions that have no answer."""
+    none = g["categories"]["unanswerable"]
+    return {**{new: g[old] for old, new in _KEYS.items()},
+            "unanswerable": {"right": none["right"], "fields": none["fields"]}}
+
+
 def _section(text: str, heading: str) -> str:
     m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not m:
@@ -48,7 +55,7 @@ def bench_view() -> dict:
     for s in SETS:
         gs = groups(s["file"], s["id"])
         sets.append({"id": s["id"], "about": s["about"], "agentVersion": s["agentVersion"], "source": f"results/bench/{s['file']}",
-                     "groups": [{new: gs[(a, e)][old] for old, new in _KEYS.items()}
+                     "groups": [_group(gs[(a, e)])
                                 for e in ("low", "medium", "high") for a in ("exa", "linkup") if (a, e) in gs]})
     intro = re.search(r"^# [^\n]+\n+(?:> [^\n]*\n+)*([^\n#][^\n]+)", text, re.M)
     win = _section(text, "Where we win")
