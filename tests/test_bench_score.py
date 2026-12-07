@@ -214,7 +214,7 @@ async def test_judge_maps_back_to_the_right_agent_and_scores_lists_and_rubrics()
     assert by[("1", "exa", "role")]["score"] == 0.0 and by[("1", "exa", "role")]["status"] == "wrong"
     assert by[("1", "linkup", "hq")]["method"] == "rule"
     li = by[("B27", "linkup", "items")]
-    assert li["score"] == 0.75 and (li["matched"], li["extra"]) == (3, 1) and li["status"] == "partial"
+    assert li["score"] == 0.6 and (li["matched"], li["extra"]) == (3, 1) and li["status"] == "partial"
     assert by[("B27", "exa", "items")]["method"] == "rule" and by[("B27", "exa", "items")]["score"] == 1.0
     assert by[("B27", "linkup", "count")]["score"] == 1.0
     assert by[("B29", "linkup", "report")]["score"] == pytest.approx(2 / 3)
@@ -228,6 +228,15 @@ async def test_judge_maps_back_to_the_right_agent_and_scores_lists_and_rubrics()
     lbl = next(k for k, v in jm["A:1"]["label_map"].items() if v == "linkup")
     block = p.split("How to grade")[0].lower()
     assert f"{lbl}: CEO of the company" in p and "linkup" not in block and "exa" not in block
+
+
+@pytest.mark.parametrize("matched,extra,expect", [
+    (4, 0, 1.0), (3, 0, 0.75), (0, 0, 0.0),     # no extras: the share of the key found
+    (4, 4, 0.5), (4, 12, 0.25), (3, 1, 0.6),    # every wrong extra costs, even with the whole key found
+])
+def test_wrong_extra_list_items_lower_the_score(matched, extra, expect):
+    f = field("list", ["Belgium", "Canada", "Denmark", "France"])
+    assert S._judge_result(f, scalar_task(), {"matched": matched, "extra": extra})["score"] == expect
 
 
 async def test_judge_errors_are_counted_not_guessed_and_no_judge_skips():

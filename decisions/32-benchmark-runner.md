@@ -22,6 +22,7 @@ Built 2026-12-06 at Sidhant's request. Implements decisions 4, 11, 15 (partly), 
    - There is one call per task and effort, covering both agents' answers as A and B. Their order comes from a fixed seed, and the label map is stored with every judgment.
    - The judge sees the question, the key, the gold notes and the bare values: no URLs, quotes or agent names.
    - It returns a score (1, 0.5 or 0) and an answer type for scalar fields, matched and extra counts for lists, and the rubric points a report states.
+   - A list scores matched / (key items + extra items), so wrong extras cost as much as missing ones. Before 2026-12-06 extras cost nothing; every committed list score is an exact match, so none changed.
    - Items it leaves out are counted as judge errors, never guessed.
 3. **Hand checks** (decision 26, step 3) are not built. The 30-answer sample is drawn later, with a fixed seed, before scores are read.
 

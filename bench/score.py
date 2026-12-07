@@ -304,7 +304,8 @@ def _judge_result(f: GoldField, task: Task, res: dict) -> dict:
     if f.kind == "list":
         n = len(f.gold or [])
         m, e = res["matched"], res["extra"]
-        score = (1.0 if e == 0 else 0.0) if n == 0 else (1.0 if m == n and e == 0 else min(m, n) / n)
+        # Items in both lists over items in either, so a wrong extra costs as much as a missing one.
+        score = (1.0 if e == 0 else 0.0) if n == 0 else min(m, n) / (n + e)
         return {"score": score, "matched": m, "extra": e}
     if f.kind == "rubric":
         rub = task.rubric or []
