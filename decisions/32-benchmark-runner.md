@@ -7,21 +7,22 @@ Built 2026-12-06 at Sidhant's request. Implements decisions 4, 11, 15 (partly), 
 - `uv run python -m bench.run --sweep NAME --sets A,B --agents linkup,exa --efforts low,medium,high [--ids ...]`
   - It sends the identical request (query, `outputSchema`, `input.data`) to both agents at the same effort.
   - It appends one record per run to `results/bench/<sweep>/runs.jsonl` as each run finishes. Our trace goes to `traces/<run_id>.jsonl`; Exa's final `AgentRun` is kept whole in the record's `raw`.
-  - **Resumable:** a run already recorded as `completed` is skipped. Failed, timed-out and errored runs run again, and the scorer reads the last record for each key.
+  - **Resumable:** a run already recorded as `completed` is skipped. Failed, timed-out and errored runs run again, and the scorer grades the last record for each key. Cost and failure rate count every attempt (added 2026-12-06; no committed run was retried).
   - **Spend guard:** before anything runs, it prints the worst case for the runs still to do. That is Exa's flat price per run ($0.025 / $0.10 / $0.50), plus our cap per run (the table cap for tables). If that is above `--max-usd` (default $2), it stops without running anything.
-  - **Exa client:** `POST https://api.exa.ai/agent/runs`, poll `GET /agent/runs/{id}` every 4 s, cancel on timeout (180 s / 600 s / 1,800 s by effort). Shapes are from Exa's docs, read 2026-12-06. Wall time for both agents is measured by the runner the same way: from submit to final result.
+  - **Exa client:** `POST https://api.exa.ai/agent/runs`, poll `GET /agent/runs/{id}` every 4 s, cancel on timeout (180 s / 600 s / 1,800 s by effort). Shapes are from Exa's docs, read 2026-12-06. Wall time for both agents is measured by the runner, from submit to final result. For Exa that includes the polling delay, up to 4.6 s in our sweeps.
 - `uv run python -m bench.score --sweep NAME` writes `scores.jsonl` (one row per task, agent, effort and field), `judgments.jsonl`, `summary.json` and `summary.md`. The README tables are generated from these.
 
 ## Scoring (decision 26, as built)
 
 1. **Rule scorer first.** It normalises case, accents, punctuation and company-form words, and parses numbers and dates. The `accept` alternatives in Set B's gold notes count as matches.
-   - It decides **right** on an exact normalised match, and also when both the key and the answer are null.
+   - It decides **right** on an exact normalised match, and also when both the key and the answer are null. A run that failed or timed out scores 0 and counts as blank on every field, null keys included (added 2026-12-06; no committed run had failed).
    - It decides **wrong** only for a blank, or when a year, integer or date differs and the notes allow no tolerance.
    - Everything else goes to the judge.
 2. **Blind judge:** Claude Opus 5.5 at effort low, pinned for the sweep. The prompt was written by Opus and sits in `bench/judge.py`, for the README.
    - There is one call per task and effort, covering both agents' answers as A and B. Their order comes from a fixed seed, and the label map is stored with every judgment.
    - The judge sees the question, the key, the gold notes and the bare values: no URLs, quotes or agent names.
    - It returns a score (1, 0.5 or 0) and an answer type for scalar fields, matched and extra counts for lists, and the rubric points a report states.
+   - A list scores matched / (key items + extra items), so wrong extras cost as much as missing ones. Before 2026-12-06 extras cost nothing; every committed list score is an exact match, so none changed.
    - Items it leaves out are counted as judge errors, never guessed.
 3. **Hand checks** (decision 26, step 3) are not built. The 30-answer sample is drawn later, with a fixed seed, before scores are read.
 

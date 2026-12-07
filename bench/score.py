@@ -304,7 +304,8 @@ def _judge_result(f: GoldField, task: Task, res: dict) -> dict:
     if f.kind == "list":
         n = len(f.gold or [])
         m, e = res["matched"], res["extra"]
-        score = (1.0 if e == 0 else 0.0) if n == 0 else (1.0 if m == n and e == 0 else min(m, n) / n)
+        # Items in both lists over items in either, so a wrong extra costs as much as a missing one.
+        score = (1.0 if e == 0 else 0.0) if n == 0 else min(m, n) / (n + e)
         return {"score": score, "matched": m, "extra": e}
     if f.kind == "rubric":
         rub = task.rubric or []
@@ -488,11 +489,19 @@ def check_citation(value: Any, texts: list[str | None], urls: list[str],
 # ---------------------------------------------------------------- the sweep
 
 def latest_records(records: list[dict]) -> dict[tuple, dict]:
+    """The last record per run key, which is the one graded. A retried run also carries the cost of its
+    earlier attempts, and how many there were and failed, so a retry hides neither money nor failures."""
     out: dict[tuple, dict] = {}
     for r in records:
         if r.get("status") == "out_of_credit":   # our account ran dry: not a run Exa should be graded on
             continue
-        out[(r["set"], str(r["task_id"]), r["agent"], r["effort"])] = r
+        key = (r["set"], str(r["task_id"]), r["agent"], r["effort"])
+        old = out.get(key)
+        if old:
+            r = {**r, "cost_usd": (old.get("cost_usd") or 0) + (r.get("cost_usd") or 0),
+                 "earlier_attempts": old.get("earlier_attempts", 0) + 1,
+                 "earlier_failures": old.get("earlier_failures", 0) + (old.get("status") != "completed")}
+        out[key] = r
     return out
 
 
@@ -544,7 +553,9 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
                             continue
                         v = vals[agent][f.path]
                         row["value"] = v
-                        score, why = rule_score(f, v)
+                        # A run with no output found nothing out, so its blanks are never "not found, as expected".
+                        failed = not _completed(rec)
+                        score, why = (0.0, "run failed") if failed else rule_score(f, v)
                         urls, ftype = _cites(task, rec, f.path)
                         meta[id(row)] = {"field": f, "urls": urls, "ftype": ftype, "task": task, "why": why}
                         if score is None:
@@ -553,7 +564,7 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
                                 g = groups.setdefault((task.key, effort), {"agents": vals, "open": {}})
                                 g["open"].setdefault(agent, []).append(f.path)
                         else:
-                            row["method"], row["score"] = "rule", score
+                            row["method"], row["score"] = "run_failed" if failed else "rule", score
 
     judgments: list[dict] = []
     judge_cost = Decimal(0)
@@ -587,6 +598,9 @@ async def score_records(records: list[dict], tasks: list[Task], *, judge_client=
         await asyncio.gather(*(one(u) for u in want))
     for row in rows:
         if row["method"] == "no_run":
+            continue
+        if row["method"] == "run_failed":   # no answer, so no answer type: calibration gives it no credit
+            row["status"] = "blank"
             continue
         m = meta[id(row)]
         urls = m["urls"]
@@ -670,7 +684,8 @@ def _group_metrics(rows: list[dict], recs: list[dict]) -> dict:
         "unsupported_not_right": sum(1 for r in scored if r["answer_type"] == "unsupported" and r["score"] < 1),
         "latency_median_ms": statistics.median(ms) if ms else None,
         "latency_p90_ms": _p90(ms),
-        "failure_rate": _div(sum(1 for r in recs if r.get("status") != "completed"), len(recs)),
+        "failure_rate": _div(sum((r.get("status") != "completed") + r.get("earlier_failures", 0) for r in recs),
+                             len(recs) + sum(r.get("earlier_attempts", 0) for r in recs)),   # over all attempts
     }
 
 

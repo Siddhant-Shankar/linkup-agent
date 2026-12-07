@@ -100,6 +100,21 @@ def test_values_for_not_completed_is_none():
     assert S.values_for(t, r) == {"ceo": None, "hq": None}
 
 
+@pytest.mark.parametrize("status", ["failed", "timed_out", "error"])
+async def test_a_failed_run_gets_no_credit_for_not_found_fields(status):
+    t = scalar_task(gold={"ceo": "Tim Cook", "berlin_staff": None})
+    nulls = {"ceo": None, "berlin_staff": None}
+    recs = [rec(t, "exa", nulls), rec(t, "linkup", nulls, status=status)]
+    rows, _, _ = await S.score_records(recs, [t])
+    by = {(r["agent"], r["path"]): r for r in rows}
+    assert by[("exa", "berlin_staff")]["score"] == 1.0                  # an honest null from a finished run
+    for path in nulls:
+        r = by[("linkup", path)]
+        assert (r["score"], r["status"], r["method"], r["answer_type"]) == (0.0, "blank", "run_failed", None)
+    exa, ours = S.summarize(rows, recs)["sets"]["A"]
+    assert (exa["right"], exa["calibration"]) == (1, 0.5) and (ours["right"], ours["calibration"]) == (0, 0.0)
+
+
 def test_cited_urls_ours_and_exa_grounding():
     t = table_task()
     rows = [{"company": "Gamma", "ceo": "Cy Dunn"}, {"company": "Alpha", "ceo": "Ann Lee"},
@@ -199,7 +214,7 @@ async def test_judge_maps_back_to_the_right_agent_and_scores_lists_and_rubrics()
     assert by[("1", "exa", "role")]["score"] == 0.0 and by[("1", "exa", "role")]["status"] == "wrong"
     assert by[("1", "linkup", "hq")]["method"] == "rule"
     li = by[("B27", "linkup", "items")]
-    assert li["score"] == 0.75 and (li["matched"], li["extra"]) == (3, 1) and li["status"] == "partial"
+    assert li["score"] == 0.6 and (li["matched"], li["extra"]) == (3, 1) and li["status"] == "partial"
     assert by[("B27", "exa", "items")]["method"] == "rule" and by[("B27", "exa", "items")]["score"] == 1.0
     assert by[("B27", "linkup", "count")]["score"] == 1.0
     assert by[("B29", "linkup", "report")]["score"] == pytest.approx(2 / 3)
@@ -213,6 +228,15 @@ async def test_judge_maps_back_to_the_right_agent_and_scores_lists_and_rubrics()
     lbl = next(k for k, v in jm["A:1"]["label_map"].items() if v == "linkup")
     block = p.split("How to grade")[0].lower()
     assert f"{lbl}: CEO of the company" in p and "linkup" not in block and "exa" not in block
+
+
+@pytest.mark.parametrize("matched,extra,expect", [
+    (4, 0, 1.0), (3, 0, 0.75), (0, 0, 0.0),     # no extras: the share of the key found
+    (4, 4, 0.5), (4, 12, 0.25), (3, 1, 0.6),    # every wrong extra costs, even with the whole key found
+])
+def test_wrong_extra_list_items_lower_the_score(matched, extra, expect):
+    f = field("list", ["Belgium", "Canada", "Denmark", "France"])
+    assert S._judge_result(f, scalar_task(), {"matched": matched, "extra": extra})["score"] == expect
 
 
 async def test_judge_errors_are_counted_not_guessed_and_no_judge_skips():
@@ -234,6 +258,30 @@ async def test_judge_errors_are_counted_not_guessed_and_no_judge_skips():
     assert j2 == [] and any(r["method"] == "judge_skipped" and r["score"] is None for r in rows2)
     summ = S.summarize(rows, recs)
     assert summ["sets"]["A"][0]["judge_errors"] >= 1
+
+
+async def test_one_malformed_judge_entry_keeps_the_other_grades_and_the_cost():
+    gold = {"items": ["Belgium", "Canada"], "role": "Chief Executive Officer", "report": None}
+    t = Task(set="B", id="B1", category="c", scoring="fields+rubric", request={"query": "Q"}, gold=gold,
+             rubric=[{"id": "r1", "point": "p1"}])
+    answer = {"items": ["Belgium", "Spain"], "role": "CEO of the company", "report": "text"}
+    recs = [rec(t, a, answer) for a in ("linkup", "exa")]
+    bad = {"items": {"matched": "all", "extra": 0}, "role": {"score": 1, "type": "fact"}, "report": {"points": 3}}
+    good = {"items": {"matched": 1, "extra": 1}, "role": {"score": 1, "type": "fact"}, "report": {"points": ["r1"]}}
+    judge = FakeJudge({(p, a): res[p] for a, res in (("linkup", bad), ("exa", good)) for p in gold})
+    judge.key = ("B:B1", "low")
+    rows, (j,), scoring = await S.score_records(recs, [t], judge_client=judge)
+    by = {(r["agent"], r["path"]): (r["method"], r["score"]) for r in rows}
+    assert by[("linkup", "items")] == by[("linkup", "report")] == ("judge_error", None)
+    assert by[("linkup", "role")] == by[("exa", "role")] == by[("exa", "report")] == ("judge", 1.0)
+    assert by[("exa", "items")] == ("judge", 1 / 3)
+    assert len(j["errors"]) == 2 and j["cost_usd"] > 0 and scoring["judge_usd"] > 0
+
+
+@pytest.mark.parametrize("text", ['{"items": [1, 2]}', '["x"]', "no json", "{broken}"])
+def test_a_judge_reply_in_the_wrong_shape_is_reported(text):
+    from bench.judge import JudgeItem, parse
+    assert parse(text, [JudgeItem("f", "scalar", "x", None, {})], {"A": "exa"}) == ({}, ["f: missing"])
 
 
 # ---------------------------------------------------------------- citations
@@ -324,6 +372,21 @@ def test_summarize_hand_computed():
     assert m["categories"]["c2"]["field_accuracy"] == pytest.approx(0.5)
     assert m["unweighted_accuracy"] == pytest.approx((2 / 3 + 0.5) / 2)
     assert m["cell_accuracy"] is None
+
+
+async def test_retries_keep_the_cost_and_failures_of_earlier_attempts():
+    t = scalar_task(gold={"ceo": "Tim Cook"})
+    recs = [rec(t, "linkup", None, status="failed", cost=0.30), rec(t, "linkup", None, status="error", cost=None),
+            rec(t, "linkup", {"ceo": "Tim Cook"}, cost=0.35, ms=700),
+            rec(t, "exa", {"ceo": "Tim Cook"}, cost=0.50), rec(t, "exa", None, status="out_of_credit", cost=0.0)]
+    before = json.dumps(recs)
+    rows, _, _ = await S.score_records(recs, [t])
+    exa, ours = S.summarize(rows, recs)["sets"]["A"]
+    assert ours["right"] == 1 and ours["runs"] == 1 and ours["latency_median_ms"] == 700   # the last attempt is graded
+    assert ours["cost_usd"] == pytest.approx(0.65) and ours["cost_per_correct_task"] == pytest.approx(0.65)
+    assert ours["failure_rate"] == pytest.approx(2 / 3)
+    assert exa["cost_usd"] == 0.50 and exa["failure_rate"] == 0
+    assert json.dumps(recs) == before
 
 
 def test_summarize_no_correct_gives_null_cost_per_correct():
