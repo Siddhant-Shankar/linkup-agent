@@ -244,7 +244,7 @@ flowchart TD
 | No `submit_answer` after one nudge, `max_tokens`, `refusal` | `agent.loop` | `Submission.all_null(reason)` |
 | A field fails the verifier | `verify.verify_submission` | one repair turn (at low: a better quote only, no tools), else null with reason `unverified` |
 
-The $ cap is never crossed. `ledger.admit` runs before every Linkup call, `llm.turn` checks the reserve before every Claude call, and the reserve (about 1.5 times the last turn's cost) pays for the final turn.
+`ledger.admit` runs before every Linkup call, `llm.turn` checks the reserve before every Claude call, and the reserve (about 1.5 times the next turn's estimated cost) pays for the final turn. The reserve is an estimate, so the $ cap can be crossed slightly: it happened once in the benchmark (B08 at medium, $0.2014 against $0.20).
 
 ### The not_found path
 

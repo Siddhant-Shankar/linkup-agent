@@ -57,7 +57,7 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
 - **Real cost is always reported** against Exa's price for the same table, under the cap or not.
 - **Batch extraction uses Haiku at every effort (Sidhant).** It only extracts from search results already in hand. The gap stage uses the tier's own model, so the stronger model is spent where the batch stage missed.
 - **Contexts:** one `RunContext` per table holds the table ledger, the page store, the tracer and the clients. Each gap-stage row gets a copy (`dataclasses.replace`) with its own params, its own `LoopState` and a child ledger that applies the row's caps but charges every dollar to the table ledger. Every trace event carries `row_index`.
-- **No overspend when rows run in parallel:** `admit()` deducts before the call. Linkup calls deduct their exact price; Claude calls deduct an estimate that is settled when the real usage comes back.
+- **Limiting overspend when rows run in parallel:** `admit()` deducts before the call. Linkup calls deduct their exact price; Claude calls deduct an estimate that is settled when the real usage comes back, so a low estimate can still cross the cap (see T8).
 
 ## T6. Effort changes the model, the limits and a few switches, all as config
 
@@ -80,7 +80,7 @@ Prices used in the reasoning (2026-12-06): Haiku 5.5 $0.10 per million input tok
 - **Picked:** (b).
   - The ledger holds back about 1.5 times the last turn's cost: roughly $0.001 at low, $0.012 at medium, $0.035 at high.
   - At the turn cap, at 85% of the clock, or when $ left reaches the reserve, every tool is refused and the model gets one turn to call `submit_answer`. If it doesn't, every field comes back null with the reason.
-  - The $ cap is never crossed.
+  - The $ cap is meant never to be crossed. **Corrected 2026-12-06:** it can be, because a Claude call is admitted on an estimate. B08 at medium cost $0.2014 against $0.20. The fix waits for the next version (README, known issues).
 
 ## T9. Linkup returns raw search results, never its own answer
 
