@@ -203,11 +203,30 @@ Behind on "latest quarter" in a wide query: a search for five companies' latest 
 
 ## Known issues
 
-- B08 at medium crossed its table cap: $0.2014 against $0.20.
 - B22 at low: we gave $34.10 as the price Albertsons shareholders received. The merger never closed, so the right answer is not found.
-- 16 of our Set B searches failed, 14 at medium. The model sent `""` with the quote marks as an empty date, and Linkup rejected it.
 - B21 (Vinted's Berlin headcount): both agents answered 305 from a company-data site, at both efforts. Our gold answer says the figure is not published, so both score wrong.
 - The citation precision check can also fail a right answer worded differently, and pass a page that mentions the value in another context. Hand-check it before quoting it.
 - Not done: 30 hand-graded answers. Losses are labelled for Set B at low and medium only. Traces keep the URLs a search returned, not its excerpts, so "the page came back" is judged by URL.
 - The judge is a Claude model grading a Claude-based agent.
 - Not built: web UI, hosted demo.
+
+### Bugs to fix in the next version
+
+Found in a code review after the runs. Fixing them changes how the agent or the runner behaves, so `v2-frozen` keeps them.
+
+Seen in our runs:
+
+- **Failed searches:** 16 of our Set B searches failed, 14 at medium. The model sent `""` with the quote marks as an empty date, and Linkup rejected it. Fix: treat an invalid date as none.
+- **The dollar cap can be crossed:** B08 at medium cost $0.2014 against its $0.20 table cap. Claude calls are admitted on an estimate that is often too low, and parallel table rows don't count each other's reserve. Fix: estimate from the real prompt size, and hold back every active row's reserve.
+- **Exa's times include our polling delay** (see Set B above). Fix: use Exa's own timestamps.
+
+Possibly seen:
+
+- **Dropped excerpts:** when two searches return different excerpts of one page, we keep only the longer, so a correct quote from the other is rejected. In Set B, 10 of 17 "quote not on page" rejections cite a page that came back more than once. Fix: keep every excerpt.
+
+Not seen in our runs:
+
+- **Wrong-size numbers pass the citation check:** it accepts 2000 from "20 employees", 1.5% from "15%" and -3.2% from "growth of 3.2%". None of our checked answers passed this way. We did not measure the effect on citation precision. Fix: compare values, signs included.
+- **A submitted answer can be lost:** if the turn after a push-back or repair request fails or runs out of budget, every field comes back null. Fix: keep the last submission and return what passes the check.
+- **Yes/no fields come back null:** the check looks for the word "true" or "false" in the quote. Fix: skip that test for booleans.
+- **Uneven retries:** resuming a sweep reruns all our failed runs, but not Exa's failed runs that may have been billed. Fix: one rule for both.
