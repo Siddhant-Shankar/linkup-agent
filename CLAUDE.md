@@ -11,7 +11,7 @@ Guidance for any coding agent (and human) working on this project. Read this fir
 - Deployment plan: https://claude.ai/artifact/L8RA7kJxrVLE5umm87Jg64
 - Explainer page: `how-it-works.html`
 
-**Status (2026-12-05): pre-build.** Sidhant is reading the PDF and comparing notes with the plan. Do not write code until Sidhant says the build starts.
+**Status (2026-12-06): built and benchmarked.** Results are in `README.md`. The agent is frozen at `v2-frozen`: changes to `src/lagent` wait for the next version.
 
 **Deadline: Sunday 2026-12-06, night** (the hiring manager extended the PDF's 72 hours to Sunday night; confirmed by Sidhant 2026-12-05).
 
