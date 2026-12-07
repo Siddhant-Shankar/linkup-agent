@@ -24,6 +24,8 @@ The cap is Exa Agent's price for that effort and covers Linkup and Claude togeth
 
 About 2 minutes from clone to first result once you have uv and your Linkup and Anthropic keys. Or skip setup: the [live demo](https://linkup-agent.onrender.com) needs only the demo key from my submission email.
 
+Measured on a fresh clone on Windows with an empty uv cache: clone 8 s, `uv sync` 26 s (including Python 3.12), first start 14 s. The request itself took 12 s in an earlier recorded run. The rest is pasting the keys.
+
 Needs Python 3.12, [uv](https://docs.astral.sh/uv/), and Anthropic and Linkup API credentials. No database.
 
 ```bash
