@@ -123,7 +123,9 @@ def parse(text: str, items: list[JudgeItem], label_map: dict[str, str]) -> tuple
         data = json.loads(m.group()) if m else {}
     except json.JSONDecodeError:
         data = {}
-    got = (data.get("items") if isinstance(data, dict) else None) or {}
+    got = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(got, dict):
+        got = {}
     out: dict[str, dict[str, dict]] = {}
     for it in items:
         entry = got.get(it.id)
@@ -144,10 +146,18 @@ def parse(text: str, items: list[JudgeItem], label_map: dict[str, str]) -> tuple
                 typ = r.get("type") if r.get("type") in ("fact", "estimate", "not_found") else None
                 out[it.id][agent] = {"score": float(score), "type": typ}
             elif it.kind == "list":
-                out[it.id][agent] = {"matched": int(r.get("matched") or 0), "extra": int(r.get("extra") or 0)}
+                matched, extra = r.get("matched"), r.get("extra")
+                if not all(isinstance(n, int) and n >= 0 for n in (matched, extra)):
+                    errors.append(f"{it.id}/{lbl}: bad counts {matched!r}, {extra!r}")
+                    continue
+                out[it.id][agent] = {"matched": matched, "extra": extra}
             else:
-                ids = {p["id"] for p in it.rubric or []}
-                out[it.id][agent] = {"points": [p for p in (r.get("points") or []) if p in ids]}
+                points = r.get("points")
+                if not isinstance(points, list):
+                    errors.append(f"{it.id}/{lbl}: bad points {points!r}")
+                    continue
+                ids = [p["id"] for p in it.rubric or []]
+                out[it.id][agent] = {"points": [p for p in points if p in ids]}
     return out, errors
 
 

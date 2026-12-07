@@ -260,6 +260,30 @@ async def test_judge_errors_are_counted_not_guessed_and_no_judge_skips():
     assert summ["sets"]["A"][0]["judge_errors"] >= 1
 
 
+async def test_one_malformed_judge_entry_keeps_the_other_grades_and_the_cost():
+    gold = {"items": ["Belgium", "Canada"], "role": "Chief Executive Officer", "report": None}
+    t = Task(set="B", id="B1", category="c", scoring="fields+rubric", request={"query": "Q"}, gold=gold,
+             rubric=[{"id": "r1", "point": "p1"}])
+    answer = {"items": ["Belgium", "Spain"], "role": "CEO of the company", "report": "text"}
+    recs = [rec(t, a, answer) for a in ("linkup", "exa")]
+    bad = {"items": {"matched": "all", "extra": 0}, "role": {"score": 1, "type": "fact"}, "report": {"points": 3}}
+    good = {"items": {"matched": 1, "extra": 1}, "role": {"score": 1, "type": "fact"}, "report": {"points": ["r1"]}}
+    judge = FakeJudge({(p, a): res[p] for a, res in (("linkup", bad), ("exa", good)) for p in gold})
+    judge.key = ("B:B1", "low")
+    rows, (j,), scoring = await S.score_records(recs, [t], judge_client=judge)
+    by = {(r["agent"], r["path"]): (r["method"], r["score"]) for r in rows}
+    assert by[("linkup", "items")] == by[("linkup", "report")] == ("judge_error", None)
+    assert by[("linkup", "role")] == by[("exa", "role")] == by[("exa", "report")] == ("judge", 1.0)
+    assert by[("exa", "items")] == ("judge", 1 / 3)
+    assert len(j["errors"]) == 2 and j["cost_usd"] > 0 and scoring["judge_usd"] > 0
+
+
+@pytest.mark.parametrize("text", ['{"items": [1, 2]}', '["x"]', "no json", "{broken}"])
+def test_a_judge_reply_in_the_wrong_shape_is_reported(text):
+    from bench.judge import JudgeItem, parse
+    assert parse(text, [JudgeItem("f", "scalar", "x", None, {})], {"A": "exa"}) == ({}, ["f: missing"])
+
+
 # ---------------------------------------------------------------- citations
 
 def test_check_citation_states():
