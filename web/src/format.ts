@@ -1,15 +1,12 @@
 import type { Value } from './types'
 
-const usd4 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4 })
-const usd3 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 3 })
-const usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const seconds = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-const UPPER = /\b(ceo|cfo|cto|hq|ipo|url|siren|id)\b/g
+const UPPER = /\b(ceo|cfo|cto|hq|ipo|url|siren|id|usd)\b/g
 
-export const money4 = (v: number) => usd4.format(v)
-export const money3 = (v: number) => usd3.format(v)
-export const money2 = (v: number) => usd2.format(v)
-export const secs = (ms: number) => `${seconds.format(ms / 1000)} s`
+// toFixed rounds like Python's format(), so these match the README; Intl rounds 65.35 the other way.
+export const money4 = (v: number) => `$${v.toFixed(4)}`
+export const money3 = (v: number) => `$${v.toFixed(3)}`
+export const money2 = (v: number) => `$${v.toFixed(2)}`
+export const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 
 /** hq_city -> HQ city */
 export function label(name: string): string {

@@ -1,10 +1,17 @@
-.cites {
-  width: 100%;
+.cites-frame {
+  overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  border-collapse: separate;
-  border-spacing: 0;
   background: var(--surface);
+}
+
+.cites {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.cites thead th {
+  width: 170px; /* shared out evenly; scrolls in the frame when there are too many columns */
 }
 
 .cites th,

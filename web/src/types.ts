@@ -59,6 +59,7 @@ export interface TraceEvent {
   input_tokens?: number
   output_tokens?: number
   cap_usd?: string
+  input_rows?: number
   url?: string
   field?: string
   status?: string

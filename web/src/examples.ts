@@ -6,6 +6,16 @@ function fields(properties: Record<string, object>) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
 }
 
+/** "CEO, HQ city" -> a schema with ceo and hq_city; undefined when nothing usable was typed. */
+export function schemaFromNames(names: string): object | undefined {
+  const keys = names
+    .split(',')
+    .map((n) => n.normalize('NFD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[\s-]+/g, '_').slice(0, 64))
+    .filter(Boolean)
+    .slice(0, 10)
+  return keys.length ? fields(Object.fromEntries(keys.map((k) => [k, text]))) : undefined
+}
+
 export const EXAMPLES: Example[] = [
   {
     label: 'Datadog’s CEO and headquarters',

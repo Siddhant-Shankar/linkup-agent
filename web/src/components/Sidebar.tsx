@@ -7,7 +7,6 @@ import './Sidebar.css'
 
 interface Props {
   tab: Tab
-  title: string
   runs: RunSummary[]
   listError: string | null
   currentId: string | null
@@ -16,7 +15,7 @@ interface Props {
   onOpenChat: (id: string) => void
 }
 
-export function Sidebar({ tab, title, runs, listError, currentId, onTab, onNewChat, onOpenChat }: Props) {
+export function Sidebar({ tab, runs, listError, currentId, onTab, onNewChat, onOpenChat }: Props) {
   const [open, setOpen] = useState(false) // phones only; the sidebar is always there on wide screens
   const go = (action: () => void) => () => {
     setOpen(false)
@@ -31,7 +30,6 @@ export function Sidebar({ tab, title, runs, listError, currentId, onTab, onNewCh
           <strong>Research Agent</strong>
           <span>built on Linkup</span>
         </p>
-        <p className="sidebar-title">{title}</p>
         <button type="button" className="sidebar-menu" aria-expanded={open} aria-controls="nav" onClick={() => setOpen(!open)}>
           {open ? 'Close' : 'Menu'}
         </button>

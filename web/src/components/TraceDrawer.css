@@ -68,3 +68,9 @@
 .trace li {
   padding: 2px 0;
 }
+
+@media (max-width: 860px) {
+  .trace tr > :nth-child(2) {
+    display: none; /* tokens: the step needs the width more */
+  }
+}

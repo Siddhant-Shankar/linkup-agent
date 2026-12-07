@@ -3,6 +3,10 @@
   margin: 0 auto;
 }
 
+.chat-wide {
+  max-width: var(--column-wide);
+}
+
 .chat-empty {
   padding-top: min(16vh, 140px);
 }

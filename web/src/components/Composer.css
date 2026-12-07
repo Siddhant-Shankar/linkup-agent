@@ -25,9 +25,34 @@
   max-height: 12em;
 }
 
-.composer textarea::placeholder {
+.composer textarea::placeholder,
+.composer input::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+
+.composer-fields {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s3);
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+.composer-fields span {
+  flex: none;
+}
+
+.composer-fields input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none; /* the whole composer shows the focus */
+  background: none;
+  color: var(--ink-strong);
 }
 
 .composer-returns {
@@ -66,7 +91,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: var(--s3);
+  margin-top: var(--s2);
 }
 
 .composer-send {

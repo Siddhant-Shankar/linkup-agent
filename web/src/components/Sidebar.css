@@ -30,7 +30,6 @@
   font-size: var(--fs-small);
 }
 
-.sidebar-title,
 .sidebar-menu {
   display: none;
 }

@@ -5,18 +5,22 @@ import { Icon } from './Icon'
 
 interface Props {
   query: string
+  /** Comma-separated field names for a typed question; empty asks for one answer. */
+  fields: string
   effort: Effort
   /** What an example asks for, in words; null for a typed question. */
   returns: string | null
   busy: boolean
   disabled: boolean
   onQuery: (query: string) => void
+  onFields: (fields: string) => void
   onEffort: (effort: Effort) => void
   onClearReturns: () => void
   onSubmit: () => void
 }
 
-export function Composer({ query, effort, returns, busy, disabled, onQuery, onEffort, onClearReturns, onSubmit }: Props) {
+export function Composer(props: Props) {
+  const { query, fields, effort, returns, busy, disabled, onQuery, onFields, onEffort, onClearReturns, onSubmit } = props
   const blocked = busy || disabled || query.trim() === ''
   return (
     <form
@@ -50,7 +54,12 @@ export function Composer({ query, effort, returns, busy, disabled, onQuery, onEf
             <Icon name="close" />
           </button>
         </p>
-      ) : null}
+      ) : (
+        <label className="composer-fields">
+          <span>Fields (optional)</span>
+          <input name="fields" autoComplete="off" maxLength={300} placeholder="CEO, HQ city" value={fields} onChange={(e) => onFields(e.target.value)} />
+        </label>
+      )}
       <div className="composer-bar">
         <EffortSelect value={effort} onChange={onEffort} />
         <button type="submit" className="composer-send" disabled={blocked}>

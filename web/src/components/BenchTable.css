@@ -56,7 +56,7 @@
 
 @media (max-width: 860px) {
   .bench-table tr > :first-child {
-    max-width: 130px;
+    min-width: 130px;
     white-space: normal;
   }
 }

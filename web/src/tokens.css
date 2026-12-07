@@ -1,14 +1,14 @@
 /* Palette read from linkup.so's public stylesheet on 2026-12-06. Its Season typefaces are commercial,
-   so two open ones (SIL OFL, licences in fonts/) stand in: Hedvig Letters Serif and Schibsted Grotesk. */
+   so two open ones (SIL OFL, licences in fonts/) stand in: Hedvig Letters Serif and Instrument Sans. */
 @font-face {
   font-family: 'Hedvig Letters Serif';
   src: url('./fonts/hedvig-letters-serif.woff2') format('woff2');
   font-display: swap;
 }
 @font-face {
-  font-family: 'Schibsted Grotesk';
-  src: url('./fonts/schibsted-grotesk.woff2') format('woff2');
-  font-weight: 400 900;
+  font-family: 'Instrument Sans';
+  src: url('./fonts/instrument-sans.woff2') format('woff2');
+  font-weight: 400 700;
   font-display: swap;
 }
 
@@ -37,7 +37,7 @@
   --error-pale: #fdebe7;
   --error-ink: #8c2a12;
 
-  --font: 'Schibsted Grotesk', system-ui, sans-serif;
+  --font: 'Instrument Sans',system-ui, sans-serif;
   --font-display: 'Hedvig Letters Serif', Georgia, serif;
   --fs-small: 0.8125rem;
   --fs-body: 0.9375rem;

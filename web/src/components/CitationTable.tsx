@@ -38,23 +38,25 @@ function CitedCell({ cell }: { cell: Cell | undefined }) {
 
 export function CitationTable({ answer }: { answer: TableAnswer }) {
   return (
-    <table className="cites">
-      <thead>
-        <tr>
-          <th scope="col">{label(answer.keyLabel)}</th>
-          {answer.columns.map((c) => <th key={c} scope="col">{label(c)}</th>)}
-        </tr>
-      </thead>
-      <tbody>
-        {answer.rows.map((r, i) => (
-          <tr key={i}>
-            <th scope="row">{r.keys.join(', ')}</th>
-            {answer.columns.map((c) => (
-              <td key={c} data-label={label(c)}><CitedCell cell={r.cells[c]} /></td>
-            ))}
+    <div className="cites-frame" role="region" aria-label="Answer table" tabIndex={0}>
+      <table className="cites">
+        <thead>
+          <tr>
+            <th scope="col">{label(answer.keyLabel)}</th>
+            {answer.columns.map((c) => <th key={c} scope="col">{label(c)}</th>)}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {answer.rows.map((r, i) => (
+            <tr key={i}>
+              <th scope="row">{r.keys.join(', ')}</th>
+              {answer.columns.map((c) => (
+                <td key={c} data-label={label(c)}><CitedCell cell={r.cells[c]} /></td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }

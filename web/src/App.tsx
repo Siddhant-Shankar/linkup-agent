@@ -9,7 +9,6 @@ import type { RunSummary } from './types'
 import { useRun } from './useRun'
 
 export type Tab = 'chat' | 'bench' | 'settings'
-const TITLES: Record<Tab, string> = { chat: 'Research Agent', bench: 'Benchmark', settings: 'Settings' }
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -45,7 +44,6 @@ export function App() {
       <a className="app-skip" href="#main">Skip to content</a>
       <Sidebar
         tab={tab}
-        title={TITLES[tab]}
         runs={runs}
         listError={listError}
         currentId={tab === 'chat' ? (run?.id ?? null) : null}

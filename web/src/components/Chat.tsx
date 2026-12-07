@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ApiError } from '../api'
-import { EXAMPLES } from '../examples'
+import { EXAMPLES, schemaFromNames } from '../examples'
 import type { Effort, Example, RunRequest, RunView } from '../types'
 import './Chat.css'
 import { Composer } from './Composer'
@@ -18,12 +18,14 @@ interface Props {
 
 export function Chat({ run, pending, error, hasKey, onSend, onKey }: Props) {
   const [query, setQuery] = useState('')
+  const [names, setNames] = useState('')
   const [effort, setEffort] = useState<Effort>('low')
   const [example, setExample] = useState<Example | null>(null)
 
   if (run) {
+    const table = run.answer?.kind === 'table' || (run.trace[0]?.input_rows ?? 0) > 0
     return (
-      <div className="chat">
+      <div className={table ? 'chat chat-wide' : 'chat'}>
         <MessageView key={run.id} run={run} />
         {error ? <p className="chat-error" role="alert">{error.message}</p> : null}
       </div>
@@ -31,9 +33,8 @@ export function Chat({ run, pending, error, hasKey, onSend, onKey }: Props) {
   }
 
   const submit = () => {
-    const body: RunRequest = { query: query.trim(), effort }
-    if (example) Object.assign(body, { outputSchema: example.outputSchema }, example.input ? { input: example.input } : null)
-    onSend(body)
+    const outputSchema = example ? example.outputSchema : schemaFromNames(names)
+    onSend({ query: query.trim(), effort, outputSchema, input: example?.input })
   }
   const needsKey = !hasKey || error?.code === 'bad_key'
 
@@ -43,11 +44,13 @@ export function Chat({ run, pending, error, hasKey, onSend, onKey }: Props) {
       <p className="chat-lead">Each answer shows its source and the sentence it came from.</p>
       <Composer
         query={query}
+        fields={names}
         effort={effort}
         returns={example?.returns ?? null}
         busy={pending}
         disabled={!hasKey}
         onQuery={setQuery}
+        onFields={setNames}
         onEffort={setEffort}
         onClearReturns={() => setExample(null)}
         onSubmit={submit}
