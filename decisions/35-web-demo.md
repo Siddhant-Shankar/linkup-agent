@@ -22,6 +22,7 @@ Decided 2026-12-06 (Sidhant). Amends decision 19: a Hugging Face Docker Space in
 
 - Everyone with the demo key sees everyone's past chats.
 - Each question is its own chat; the agent has no memory of earlier ones.
-- Without `DATABASE_URL`, a restart clears the past chats and the day's spend.
+- Hugging Face Spaces only allow outbound ports 80, 443 and 8080, so Neon (5432) can't be reached from one. The container then starts without it. Docker Spaces also need a paid plan (both from their docs, 2026-12-06).
+- Without a database, a restart clears the past chats and the day's spend.
 - A run cut off by a restart is lost, and its cost isn't counted.
 - A past chat loaded from Postgres has no closing note: the store doesn't keep it.
