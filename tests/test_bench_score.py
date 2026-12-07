@@ -374,6 +374,21 @@ def test_summarize_hand_computed():
     assert m["cell_accuracy"] is None
 
 
+async def test_retries_keep_the_cost_and_failures_of_earlier_attempts():
+    t = scalar_task(gold={"ceo": "Tim Cook"})
+    recs = [rec(t, "linkup", None, status="failed", cost=0.30), rec(t, "linkup", None, status="error", cost=None),
+            rec(t, "linkup", {"ceo": "Tim Cook"}, cost=0.35, ms=700),
+            rec(t, "exa", {"ceo": "Tim Cook"}, cost=0.50), rec(t, "exa", None, status="out_of_credit", cost=0.0)]
+    before = json.dumps(recs)
+    rows, _, _ = await S.score_records(recs, [t])
+    exa, ours = S.summarize(rows, recs)["sets"]["A"]
+    assert ours["right"] == 1 and ours["runs"] == 1 and ours["latency_median_ms"] == 700   # the last attempt is graded
+    assert ours["cost_usd"] == pytest.approx(0.65) and ours["cost_per_correct_task"] == pytest.approx(0.65)
+    assert ours["failure_rate"] == pytest.approx(2 / 3)
+    assert exa["cost_usd"] == 0.50 and exa["failure_rate"] == 0
+    assert json.dumps(recs) == before
+
+
 def test_summarize_no_correct_gives_null_cost_per_correct():
     rows = [srow("t1", "c1", 0.0, "wrong", "unsupported", "unsupported")]
     recs = [{"set": "A", "agent": "linkup", "effort": "low", "task_id": "t1", "category": "c1", "status": "completed",

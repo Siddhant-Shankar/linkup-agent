@@ -489,11 +489,19 @@ def check_citation(value: Any, texts: list[str | None], urls: list[str],
 # ---------------------------------------------------------------- the sweep
 
 def latest_records(records: list[dict]) -> dict[tuple, dict]:
+    """The last record per run key, which is the one graded. A retried run also carries the cost of its
+    earlier attempts, and how many there were and failed, so a retry hides neither money nor failures."""
     out: dict[tuple, dict] = {}
     for r in records:
         if r.get("status") == "out_of_credit":   # our account ran dry: not a run Exa should be graded on
             continue
-        out[(r["set"], str(r["task_id"]), r["agent"], r["effort"])] = r
+        key = (r["set"], str(r["task_id"]), r["agent"], r["effort"])
+        old = out.get(key)
+        if old:
+            r = {**r, "cost_usd": (old.get("cost_usd") or 0) + (r.get("cost_usd") or 0),
+                 "earlier_attempts": old.get("earlier_attempts", 0) + 1,
+                 "earlier_failures": old.get("earlier_failures", 0) + (old.get("status") != "completed")}
+        out[key] = r
     return out
 
 
@@ -676,7 +684,8 @@ def _group_metrics(rows: list[dict], recs: list[dict]) -> dict:
         "unsupported_not_right": sum(1 for r in scored if r["answer_type"] == "unsupported" and r["score"] < 1),
         "latency_median_ms": statistics.median(ms) if ms else None,
         "latency_p90_ms": _p90(ms),
-        "failure_rate": _div(sum(1 for r in recs if r.get("status") != "completed"), len(recs)),
+        "failure_rate": _div(sum((r.get("status") != "completed") + r.get("earlier_failures", 0) for r in recs),
+                             len(recs) + sum(r.get("earlier_attempts", 0) for r in recs)),   # over all attempts
     }
 
 

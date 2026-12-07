@@ -7,7 +7,7 @@ Built 2026-12-06 at Sidhant's request. Implements decisions 4, 11, 15 (partly), 
 - `uv run python -m bench.run --sweep NAME --sets A,B --agents linkup,exa --efforts low,medium,high [--ids ...]`
   - It sends the identical request (query, `outputSchema`, `input.data`) to both agents at the same effort.
   - It appends one record per run to `results/bench/<sweep>/runs.jsonl` as each run finishes. Our trace goes to `traces/<run_id>.jsonl`; Exa's final `AgentRun` is kept whole in the record's `raw`.
-  - **Resumable:** a run already recorded as `completed` is skipped. Failed, timed-out and errored runs run again, and the scorer reads the last record for each key.
+  - **Resumable:** a run already recorded as `completed` is skipped. Failed, timed-out and errored runs run again, and the scorer grades the last record for each key. Cost and failure rate count every attempt (added 2026-12-06; no committed run was retried).
   - **Spend guard:** before anything runs, it prints the worst case for the runs still to do. That is Exa's flat price per run ($0.025 / $0.10 / $0.50), plus our cap per run (the table cap for tables). If that is above `--max-usd` (default $2), it stops without running anything.
   - **Exa client:** `POST https://api.exa.ai/agent/runs`, poll `GET /agent/runs/{id}` every 4 s, cancel on timeout (180 s / 600 s / 1,800 s by effort). Shapes are from Exa's docs, read 2026-12-06. Wall time for both agents is measured by the runner the same way: from submit to final result.
 - `uv run python -m bench.score --sweep NAME` writes `scores.jsonl` (one row per task, agent, effort and field), `judgments.jsonl`, `summary.json` and `summary.md`. The README tables are generated from these.
