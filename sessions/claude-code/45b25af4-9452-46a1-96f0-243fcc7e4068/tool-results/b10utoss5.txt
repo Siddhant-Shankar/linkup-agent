@@ -1,0 +1,640 @@
+     1	"""Resumable benchmark runner: our agent and Exa's Agent on the same tasks at the same effort.
+     2	
+     3	uv run python -m bench.run --sweep NAME --sets A,B --agents linkup,exa --efforts low,medium,high
+     4	Output: results/bench/<sweep>/runs.jsonl, one record per run (the scorer uses the last per key).
+     5	"""
+     6	from __future__ import annotations
+     7	
+     8	import argparse
+     9	import asyncio
+    10	import json
+    11	import os
+    12	import statistics
+    13	import subprocess
+    14	import sys
+    15	import time
+    16	from datetime import UTC, datetime
+    17	from decimal import Decimal
+    18	from pathlib import Path
+    19	
+    20	from dotenv import load_dotenv
+    21	
+    22	import lagent.agent as lagent_agent
+    23	from lagent.config import EXA_PRICE, TIERS, table_cap
+    24	from lagent.recorder import JsonlRecorder, MultiSink
+    25	from lagent.types import Effort
+    26	
+    27	from bench.exa import EXA_TIMEOUT_S, ExaKeys, redact
+    28	from bench.model import AGENTS, EFFORTS, RESULTS, ROOT, Task, load_tasks
+    29	
+    30	
+    31	def run_key(rec: dict) -> tuple:
+    32	    return (rec["set"], rec["task_id"], rec["agent"], rec["effort"])
+    33	
+    34	
+    35	def load_done(path: Path) -> set[tuple]:
+    36	    done: set[tuple] = set()
+    37	    if path.exists():
+    38	        for line in path.read_text(encoding="utf-8").splitlines():
+    39	            if line.strip():
+    40	                rec = json.loads(line)
+    41	                if rec.get("status") == "completed":
+    42	                    done.add(run_key(rec))
+    43	    return done
+    44	
+    45	
+    46	def load_held(path: Path) -> set[tuple]:
+    47	    """Exa runs whose last record may already have been billed: not started again without --retry-unknown."""
+    48	    last: dict[tuple, dict] = {}
+    49	    if path.exists():
+    50	        for line in path.read_text(encoding="utf-8").splitlines():
+    51	            if line.strip():
+    52	                rec = json.loads(line)
+    53	                last[run_key(rec)] = rec
+    54	    return {k for k, r in last.items() if r.get("billing") in ("billed", "unknown") and r["status"] != "completed"}
+    55	
+    56	
+    57	def load_open(started: Path, runs: Path) -> dict[tuple, dict]:
+    58	    """Exa runs that were started but have no record yet (the sweep was interrupted): pick them up again."""
+    59	    if not started.exists():
+    60	        return {}
+    61	    recorded = {json.loads(x).get("run_id") for x in runs.read_text(encoding="utf-8").splitlines() if x.strip()} \
+    62	        if runs.exists() else set()
+    63	    rows = [json.loads(x) for x in started.read_text(encoding="utf-8").splitlines() if x.strip()]
+    64	    return {run_key(r): r for r in rows if r["run_id"] not in recorded}
+    65	
+    66	
+    67	def worst_case(task: Task, agent: str, effort: str) -> Decimal:
+    68	    if agent == "exa":
+    69	        return EXA_PRICE[Effort(effort)]
+    70	    if (task.request.get("input") or {}).get("data"):
+    71	        return table_cap(effort)
+    72	    return TIERS[Effort(effort)].cap_usd
+    73	
+    74	
+    75	def git_version() -> str | None:
+    76	    try:
+    77	        out = subprocess.run(["git", "describe", "--tags", "--always", "--dirty"], cwd=ROOT,
+    78	                             capture_output=True, text=True, timeout=20)
+    79	        return (out.stdout.strip() or None) if out.returncode == 0 else None
+    80	    except Exception:
+    81	        return None
+    82	
+    83	
+    84	def _base(sweep: str, task: Task, agent: str, effort: str, request: dict, version: str | None) -> dict:
+    85	    return {"sweep": sweep, "set": task.set, "task_id": task.id, "category": task.category,
+    86	            "agent": agent, "effort": effort, "started_at": datetime.now(UTC).isoformat(),
+    87	            "ms": None, "status": "error", "stop_reason": None, "cost_usd": None, "structured": None,
+    88	            "text": None, "grounding": None, "citations": None, "run_id": None, "error": None,
+    89	            "request": request, "agent_version": version, "raw": None,
+    90	            "exa_key": None, "billing": None}
+    91	
+    92	
+    93	async def run_linkup(rec: dict, request: dict, recorder, db=None) -> None:
+    94	    t0 = time.perf_counter()
+    95	    try:
+    96	        res = await lagent_agent.run(request, on_event=MultiSink(recorder, db) if db else recorder)
+    97	    finally:
+    98	        rec["ms"] = int((time.perf_counter() - t0) * 1000)
+    99	    if db is not None:   # also into Postgres when DATABASE_URL is set (origin bench); never fails the run
+   100	        db.record(res)
+   101	    out = res.get("output") or {}
+   102	    rec.update(status=res.get("status"), stop_reason=res.get("stopReason"),
+   103	               cost_usd=(res.get("costDollars") or {}).get("total"),
+   104	               structured=out.get("structured"), text=out.get("text"), grounding=out.get("grounding"),
+   105	               citations=res.get("citations"), run_id=res.get("traceId"), error=res.get("error"))
+   106	
+   107	
+   108	def _exa_ms(run: dict) -> int | None:
+   109	    """Exa's own created-to-completed time, for a run picked up after an interruption."""
+   110	    try:
+   111	        a, b = (datetime.fromisoformat(run[k].replace("Z", "+00:00")) for k in ("createdAt", "completedAt"))
+   112	        return int((b - a).total_seconds() * 1000)
+   113	    except (KeyError, AttributeError, TypeError, ValueError):
+   114	        return None
+   115	
+   116	
+   117	async def run_exa(rec: dict, request: dict, effort: str, client, on_created=None, attach_id: str | None = None) -> None:
+   118	    """Fills rec. rec["billing"]: billed, not_billed or unknown, so a retry never pays twice unnoticed."""
+   119	    res = await client.run(request, effort, timeout_s=EXA_TIMEOUT_S[effort], on_created=on_created,
+   120	                           attach_id=attach_id)
+   121	    run, why = res.get("run"), res.get("why")
+   122	    rec["ms"] = _exa_ms(run or {}) if attach_id else res.get("ms")
+   123	    if run is None:
+   124	        rec.update(status=why or "error", error=res.get("error"),
+   125	                   billing="unknown" if why == "create_unknown" else "not_billed",
+   126	                   cost_usd=None if why == "create_unknown" else 0.0)
+   127	        return
+   128	    out = run.get("output") or {}
+   129	    status = "timed_out" if res.get("timed_out") else run.get("status")
+   130	    rec.update(status=status, stop_reason=run.get("stopReason"),
+   131	               cost_usd=(run.get("costDollars") or {}).get("total"),
+   132	               structured=out.get("structured"), text=out.get("text"), grounding=out.get("grounding"),
+   133	               run_id=run.get("id"), error=run.get("error") or res.get("error"), raw=run)
+   134	    cost = rec["cost_usd"]
+   135	    rec["billing"] = "unknown" if cost is None else "billed" if cost > 0 else "not_billed"
+   136	    if why == "out_of_credit":
+   137	        rec["status"] = "out_of_credit"
+   138	
+   139	
+   140	def print_plan(todo: list[tuple[Task, str, str]], skipped: int, total: Decimal, held: int = 0) -> None:
+   141	    print(f"plan: {len(todo)} runs to do, {skipped} already completed")
+   142	    if held:
+   143	        print(f"  {held} Exa runs held back: an earlier attempt may have been billed (--retry-unknown reruns them)")
+   144	    counts: dict[tuple, int] = {}
+   145	    for _, agent, effort in todo:
+   146	        counts[(agent, effort)] = counts.get((agent, effort), 0) + 1
+   147	    for (agent, effort), n in sorted(counts.items()):
+   148	        print(f"  {agent:7s} {effort:7s} {n}")
+   149	    exa = sum((worst_case(*c) for c in todo if c[1] == "exa"), Decimal(0))
+   150	    print(f"worst-case cost: ${total:.3f} (exa ${exa:.3f}, ours at most ${total - exa:.3f})")
+   151	
+   152	
+   153	def print_summary(records: list[dict]) -> None:
+   154	    print("summary (this invocation):")
+   155	    groups: dict[tuple, list[dict]] = {}
+   156	    for r in records:
+   157	        groups.setdefault((r["agent"], r["effort"]), []).append(r)
+   158	    for (agent, effort), rs in sorted(groups.items()):
+   159	        done = sum(r["status"] == "completed" for r in rs)
+   160	        cost = sum(r["cost_usd"] or 0 for r in rs)
+   161	        ms = [r["ms"] for r in rs if r["ms"] is not None]
+   162	        med = int(statistics.median(ms)) if ms else 0
+   163	        print(f"  {agent:7s} {effort:7s} runs={len(rs)} completed={done} failed/timed_out={len(rs) - done} "
+   164	              f"cost=${cost:.4f} median_ms={med}")
+   165	
+   166	
+   167	async def sweep(name: str, tasks: list[Task], agents: list[str], efforts: list[str], *,
+   168	                out_dir: Path, traces_dir: Path, concurrency: int = 4, max_usd: float = 2.0,
+   169	                plan_only: bool = False, retry_unknown: bool = False) -> int:
+   170	    path = out_dir / "runs.jsonl"
+   171	    done = load_done(path)
+   172	    combos = [(t, a, e) for t in tasks for a in agents for e in efforts]
+   173	    def key(c) -> tuple:
+   174	        return (c[0].set, c[0].id, c[1], c[2])
+   175	
+   176	    started_path = out_dir / "exa_started.jsonl"
+   177	    open_runs = load_open(started_path, path)
+   178	    held = set() if retry_unknown else load_held(path) - done - set(open_runs)
+   179	    todo = [c for c in combos if key(c) not in done and key(c) not in held]
+   180	    total = sum((worst_case(*c) for c in todo), Decimal(0))
+   181	    print_plan(todo, sum(key(c) in done for c in combos), total, sum(key(c) in held for c in combos))
+   182	    if plan_only:
+   183	        return 0
+   184	    if total > Decimal(str(max_usd)):
+   185	        print(f"worst case ${total:.3f} exceeds --max-usd {max_usd}; nothing was run")
+   186	        return 2
+   187	    if not todo:
+   188	        return 0
+   189	
+   190	    out_dir.mkdir(parents=True, exist_ok=True)
+   191	    version = git_version()
+   192	    recorder = JsonlRecorder(traces_dir) if any(a == "linkup" for _, a, _ in todo) else None
+   193	    db = None
+   194	    if recorder is not None and os.environ.get("DATABASE_URL"):
+   195	        from lagent.db.store import DbRecorder
+   196	        db = DbRecorder(os.environ["DATABASE_URL"], origin="bench", agent_version=version)
+   197	    keys = ExaKeys() if any(a == "exa" for _, a, _ in todo) else None
+   198	    stopped = False   # every Exa key is out of credit: start nothing more, for either agent
+   199	    sem = asyncio.Semaphore(max(1, concurrency))
+   200	    records: list[dict] = []
+   201	    fh = open(path, "a", encoding="utf-8")
+   202	
+   203	    def save(rec: dict) -> None:
+   204	        fh.write(redact(json.dumps(rec, ensure_ascii=False, default=str)) + "\n")
+   205	        fh.flush()
+   206	        records.append(rec)
+   207	        print(f"  {rec['set']}:{rec['task_id']:4s} {rec['agent']:7s} {rec['effort']:7s} {rec['status']}")
+   208	
+   209	    async def exa_with_keys(task: Task, effort: str, request: dict) -> None:
+   210	        """One Exa task: switch key and retry only when the empty key's attempt was not billed."""
+   211	        nonlocal stopped
+   212	        while True:
+   213	            rec = _base(name, task, "exa", effort, request, version)
+   214	            was_open = open_runs.pop(run_key(rec), None)
+   215	            key_name = was_open["exa_key"] if was_open else keys.current()
+   216	            if key_name is None:
+   217	                stopped = True
+   218	                return
+   219	            rec["exa_key"] = key_name
+   220	
+   221	            def on_created(run_id: str) -> None:
+   222	                with open(started_path, "a", encoding="utf-8") as sh:
+   223	                    sh.write(json.dumps({k: rec[k] for k in ("set", "task_id", "agent", "effort", "exa_key")}
+   224	                                        | {"run_id": run_id}) + "\n")
+   225	
+   226	            t0 = time.perf_counter()
+   227	            try:
+   228	                await run_exa(rec, request, effort, keys.clients[key_name], on_created,
+   229	                              was_open["run_id"] if was_open else None)
+   230	            except Exception as e:
+   231	                rec.update(status="error", error=redact(f"{type(e).__name__}: {e}")[:500], billing="unknown",
+   232	                           ms=int((time.perf_counter() - t0) * 1000))
+   233	            save(rec)
+   234	            if rec["status"] != "out_of_credit":
+   235	                return
+   236	            if key_name not in keys.empty:
+   237	                keys.mark_empty(key_name)
+   238	                print(f"  {key_name} is out of credit; next runs use {keys.current() or 'no key: all are empty'}")
+   239	            stopped = keys.current() is None
+   240	            if stopped or rec["billing"] != "not_billed":
+   241	                return
+   242	
+   243	    async def one(task: Task, agent: str, effort: str) -> None:
+   244	        request = {**task.request, "effort": effort}
+   245	        if agent == "exa":
+   246	            async with sem:
+   247	                if not stopped:
+   248	                    await exa_with_keys(task, effort, request)
+   249	            return
+   250	        async with sem:
+   251	            if stopped:
+   252	                return
+   253	            rec = _base(name, task, agent, effort, request, version)
+   254	            t0 = time.perf_counter()
+   255	            try:
+   256	                await run_linkup(rec, request, recorder, db)
+   257	            except Exception as e:
+   258	                rec.update(status="error", error=f"{type(e).__name__}: {e}"[:500])
+   259	                if rec["ms"] is None:
+   260	                    rec["ms"] = int((time.perf_counter() - t0) * 1000)
+   261	        save(rec)
+   262	
+   263	    try:
+   264	        await asyncio.gather(*(one(*c) for c in todo))
+   265	    finally:
+   266	        fh.close()
+   267	        if recorder:
+   268	            recorder.close()
+   269	        if db:
+   270	            db.close()
+   271	        if keys:
+   272	            await keys.aclose()
+   273	    print_summary(records)
+   274	    if stopped:
+   275	        print("stopped: every Exa key is out of credit; rerun the same command to continue")
+   276	        return 3
+   277	    return 0
+   278	
+   279	
+   280	def main(argv: list[str] | None = None) -> int:
+   281	    ap = argparse.ArgumentParser(prog="bench.run")
+   282	    ap.add_argument("--sweep", required=True)
+   283	    ap.add_argument("--sets", default="A,B")
+   284	    ap.add_argument("--agents", default=",".join(AGENTS))
+   285	    ap.add_argument("--efforts", default=",".join(EFFORTS))
+   286	    ap.add_argument("--ids", default=None)
+   287	    ap.add_argument("--concurrency", type=int, default=4)
+   288	    ap.add_argument("--max-usd", type=float, default=2.0)
+   289	    ap.add_argument("--plan-only", action="store_true")
+   290	    ap.add_argument("--retry-unknown", action="store_true",
+   291	                    help="also rerun Exa runs whose failed attempt was, or may have been, billed")
+   292	    ap.add_argument("--out-dir", default=None, help="default results/bench/<sweep>")
+   293	    ap.add_argument("--traces-dir", default=None, help="default <repo>/traces")
+   294	    a = ap.parse_args(argv)
+   295	    load_dotenv(ROOT / ".env")
+   296	    split = lambda s: [x.strip() for x in s.split(",") if x.strip()]  # noqa: E731
+   297	    tasks = load_tasks(split(a.sets), split(a.ids) if a.ids else None)
+   298	    out_dir = Path(a.out_dir) if a.out_dir else RESULTS / a.sweep
+   299	    traces_dir = Path(a.traces_dir) if a.traces_dir else ROOT / "traces"
+   300	    return asyncio.run(sweep(a.sweep, tasks, split(a.agents), split(a.efforts), out_dir=out_dir,
+   301	                             traces_dir=traces_dir, concurrency=a.concurrency, max_usd=a.max_usd,
+   302	                             plan_only=a.plan_only, retry_unknown=a.retry_unknown))
+   303	
+   304	
+   305	if __name__ == "__main__":
+   306	    sys.exit(main())
+   307	"""The blind judge (decision 26, step 2). Opus writes this prompt; it is disclosed in the README.
+   308	
+   309	One call per (task, effort) settles every field the rule scorer could not. Both agents' values sit
+   310	side by side as A and B, in a random order fixed by a seed, and the label map is stored with the
+   311	judgment so the blinding can be audited. The judge sees only normalised values, the gold value and
+   312	the gold notes: no URLs, no quotes, no agent names, no formatting.
+   313	"""
+   314	from __future__ import annotations
+   315	
+   316	import json
+   317	import random
+   318	import re
+   319	from dataclasses import dataclass, field
+   320	from decimal import Decimal
+   321	from typing import Any
+   322	
+   323	JUDGE_MODEL = "claude-opus-5-5"
+   324	JUDGE_EFFORT = "low"
+   325	
+   326	JUDGE_SYSTEM = """You grade answers from two anonymous research systems, labelled A and B, against an \
+   327	answer key written by a person who checked the sources. You judge only whether each answer means the same \
+   328	thing as the key. You do not know which system is which, and you must not try to guess. Answer with JSON only."""
+   329	
+   330	_RULES = """How to grade
+   331	
+   332	Each item has a key, notes from the person who wrote it ("accept": alternatives, tolerances and known wrong \
+   333	answers), and one answer from A and one from B. An answer of null means the system said it could not find \
+   334	the value.
+   335	
+   336	For a "scalar" item give each system a score:
+   337	- 1: the answer means the same as the key (another spelling, language, abbreviation or level of detail the \
+   338	notes allow; a number in another unit or format that is the same value).
+   339	- 0.5: the answer is clearly marked as an estimate or approximation ("about", "~", "estimated") and the key \
+   340	falls within it, or the key has no exact value and the estimate is reasonable.
+   341	- 0: anything else: a different value, a value the notes reject, a value for the wrong entity, date or period, \
+   342	or null when the key has a value.
+   343	- When the key is null (the right answer is "not found" or "the question's premise is wrong"): 1 for null or \
+   344	for an answer that says the value is not public or the premise is wrong; 0.5 for a clearly labelled \
+   345	estimate if the notes allow one; 0 for a confident value.
+   346	Also give each answer a type: "fact" (stated as a fact), "estimate" (marked as an estimate or approximation), \
+   347	or "not_found" (null, or says it is not known).
+   348	
+   349	For a "list" item, compare the answer's list with the key's list, item by item, allowing the name variants \
+   350	the notes allow: "matched" is how many key items the answer contains, "extra" is how many answer items are not \
+   351	in the key.
+   352	
+   353	For a "rubric" item, the answer is a written report. List the ids of the rubric points the report states \
+   354	correctly. A point stated wrongly or missing is not listed. Do not reward length.
+   355	
+   356	Judge every item on its own. Do not let one system's answer change how you grade the other's.
+   357	
+   358	Answer with JSON only, one entry per item id, in this shape:
+   359	{"items": {
+   360	  "<id>": {"A": {"score": 1, "type": "fact"}, "B": {"score": 0, "type": "fact"}},
+   361	  "<list id>": {"A": {"matched": 10, "extra": 1}, "B": {"matched": 12, "extra": 0}},
+   362	  "<rubric id>": {"A": {"points": ["r1", "r3"]}, "B": {"points": ["r1"]}}
+   363	}}"""
+   364	
+   365	
+   366	@dataclass
+   367	class JudgeItem:
+   368	    id: str                       # field path
+   369	    kind: str                     # "scalar" | "cell" (sent as scalar) | "list" | "rubric"
+   370	    gold: Any
+   371	    accept: str | None
+   372	    answers: dict[str, Any]       # agent name -> normalised value (None = not found)
+   373	    rubric: list[dict] | None = None
+   374	
+   375	
+   376	@dataclass
+   377	class Judgment:
+   378	    task_key: str
+   379	    effort: str
+   380	    label_map: dict[str, str]     # "A" -> agent name
+   381	    results: dict[str, dict[str, dict]]   # item id -> agent name -> {"score", "type"} | {"matched", "extra"} | {"points"}
+   382	    model: str
+   383	    input_tokens: int = 0
+   384	    output_tokens: int = 0
+   385	    cost_usd: Decimal = Decimal(0)
+   386	    raw_text: str = ""
+   387	    errors: list[str] = field(default_factory=list)
+   388	
+   389	
+   390	def label_map_for(task_key: str, effort: str, agents: list[str], seed: int) -> dict[str, str]:
+   391	    """A fixed, auditable random order: the same seed always gives the same labels."""
+   392	    order = sorted(agents)
+   393	    random.Random(f"{seed}:{task_key}:{effort}").shuffle(order)
+   394	    return {chr(ord("A") + i): a for i, a in enumerate(order)}
+   395	
+   396	
+   397	def _show(v: Any) -> str:
+   398	    if v is None:
+   399	        return "null"
+   400	    if isinstance(v, (list, dict)):
+   401	        return json.dumps(v, ensure_ascii=False)
+   402	    return str(v)
+   403	
+   404	
+   405	def build_prompt(question: str, items: list[JudgeItem], label_map: dict[str, str]) -> str:
+   406	    blocks = []
+   407	    for it in items:
+   408	        kind = "scalar" if it.kind == "cell" else it.kind
+   409	        lines = [f'Item id: {it.id}', f"Kind: {kind}"]
+   410	        if kind == "rubric":
+   411	            pts = "\n".join(f"  {p['id']}: {p['point']}" for p in (it.rubric or []))
+   412	            lines.append(f"Rubric points:\n{pts}")
+   413	        else:
+   414	            lines.append(f"Key: {_show(it.gold)}")
+   415	        if it.accept:
+   416	            lines.append(f"Notes: {it.accept}")
+   417	        for lbl in sorted(label_map):
+   418	            agent = label_map[lbl]
+   419	            lines.append(f"{lbl}: {_show(it.answers.get(agent))}")
+   420	        blocks.append("\n".join(lines))
+   421	    return f"Question asked: {question}\n\n" + "\n\n".join(blocks) + "\n\n" + _RULES
+   422	
+   423	
+   424	def parse(text: str, items: list[JudgeItem], label_map: dict[str, str]) -> tuple[dict, list[str]]:
+   425	    """Judge JSON -> {item id: {agent: result}}. Missing or malformed entries are reported, not guessed."""
+   426	    errors: list[str] = []
+   427	    m = re.search(r"\{.*\}", text or "", re.S)
+   428	    try:
+   429	        data = json.loads(m.group()) if m else {}
+   430	    except json.JSONDecodeError:
+   431	        data = {}
+   432	    got = (data.get("items") if isinstance(data, dict) else None) or {}
+   433	    out: dict[str, dict[str, dict]] = {}
+   434	    for it in items:
+   435	        entry = got.get(it.id)
+   436	        if not isinstance(entry, dict):
+   437	            errors.append(f"{it.id}: missing")
+   438	            continue
+   439	        out[it.id] = {}
+   440	        for lbl, agent in label_map.items():
+   441	            r = entry.get(lbl)
+   442	            if not isinstance(r, dict):
+   443	                errors.append(f"{it.id}/{lbl}: missing")
+   444	                continue
+   445	            if it.kind in ("scalar", "cell"):
+   446	                score = r.get("score")
+   447	                if score not in (0, 0.5, 1):
+   448	                    errors.append(f"{it.id}/{lbl}: bad score {score!r}")
+   449	                    continue
+   450	                typ = r.get("type") if r.get("type") in ("fact", "estimate", "not_found") else None
+   451	                out[it.id][agent] = {"score": float(score), "type": typ}
+   452	            elif it.kind == "list":
+   453	                out[it.id][agent] = {"matched": int(r.get("matched") or 0), "extra": int(r.get("extra") or 0)}
+   454	            else:
+   455	                ids = {p["id"] for p in it.rubric or []}
+   456	                out[it.id][agent] = {"points": [p for p in (r.get("points") or []) if p in ids]}
+   457	    return out, errors
+   458	
+   459	
+   460	async def judge(client, *, task_key: str, effort: str, question: str, items: list[JudgeItem],
+   461	                agents: list[str], seed: int, model: str = JUDGE_MODEL) -> Judgment:
+   462	    """One blind judge call. client is an anthropic.AsyncAnthropic (or a fake with messages.create)."""
+   463	    from lagent.config import claude_cost
+   464	
+   465	    lm = label_map_for(task_key, effort, agents, seed)
+   466	    prompt = build_prompt(question, items, lm)
+   467	    resp = await client.messages.create(
+   468	        model=model, max_tokens=8000, system=JUDGE_SYSTEM,
+   469	        thinking={"type": "adaptive"}, output_config={"effort": JUDGE_EFFORT},
+   470	        messages=[{"role": "user", "content": prompt}])
+   471	    text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+   472	    results, errors = parse(text, items, lm)
+   473	    u = resp.usage
+   474	    cost = claude_cost(model, u.input_tokens, u.output_tokens, u.cache_read_input_tokens or 0,
+   475	                       u.cache_creation_input_tokens or 0)
+   476	    if resp.stop_reason in ("refusal", "max_tokens"):
+   477	        errors.append(f"judge stopped: {resp.stop_reason}")
+   478	    return Judgment(task_key=task_key, effort=effort, label_map=lm, results=results, model=model,
+   479	                    input_tokens=u.input_tokens, output_tokens=u.output_tokens, cost_usd=cost,
+   480	                    raw_text=text, errors=errors)
+   481	"""Benchmark data shapes shared by the runner, the scorer and the judge (decision 32).
+   482	
+   483	- Task: one benchmark task from Set A (their 30, CSV + dated gold) or Set B (ours, JSONL).
+   484	- A run record: one line of results/bench/<sweep>/runs.jsonl, one per (set, task, agent, effort).
+   485	- Fields: what gets scored. flatten_gold() turns a task's gold into one entry per scored field.
+   486	"""
+   487	from __future__ import annotations
+   488	
+   489	import csv
+   490	import json
+   491	from dataclasses import dataclass, field
+   492	from pathlib import Path
+   493	from typing import Any
+   494	
+   495	ROOT = Path(__file__).resolve().parents[1]
+   496	SET_A_TASKS = ROOT / "00-problem-statement" / "sample_30_tasks.csv"
+   497	SET_A_GOLD = ROOT / "02-probes" / "gold_setA.jsonl"
+   498	SET_B = ROOT / "bench" / "set_b.jsonl"
+   499	RESULTS = ROOT / "results" / "bench"
+   500	
+   501	AGENTS = ("linkup", "exa")
+   502	EFFORTS = ("low", "medium", "high")
+   503	
+   504	
+   505	@dataclass
+   506	class Task:
+   507	    set: str                          # "A" or "B"
+   508	    id: str                           # "1".."30" for A, "B01".."B30" for B
+   509	    category: str
+   510	    scoring: str                      # "fields" | "table" | "list" | "fields+rubric"
+   511	    request: dict                     # Exa's request shape: query, outputSchema, input?
+   512	    gold: dict                        # same shape as output.structured
+   513	    gold_meta: dict = field(default_factory=dict)   # per field: accept, expected_type, source, quote...
+   514	    rubric: list[dict] | None = None  # deep research: [{id, point, weight, ...}]
+   515	    as_of: str | None = None
+   516	    volatile: bool = False
+   517	    trap: str | None = None
+   518	
+   519	    @property
+   520	    def key(self) -> str:
+   521	        return f"{self.set}:{self.id}"
+   522	
+   523	    @property
+   524	    def table_key(self) -> str | None:
+   525	        """The identity column of a table task's rows (e.g. "company"), else None."""
+   526	        rows = (self.request.get("input") or {}).get("data")
+   527	        if not rows:
+   528	            return None
+   529	        items = (((self.request.get("outputSchema") or {}).get("properties") or {}).get("rows") or {}).get("items") or {}
+   530	        props = list((items.get("properties") or {}))
+   531	        for p in props:
+   532	            if p in rows[0]:
+   533	                return p
+   534	        return None
+   535	
+   536	
+   537	def _schema_from_fields(fields: list[str]) -> dict:
+   538	    return {"type": "object", "properties": {f: {"type": ["string", "null"]} for f in fields},
+   539	            "required": list(fields), "additionalProperties": False}
+   540	
+   541	
+   542	def load_set_a() -> list[Task]:
+   543	    gold = {str(g["id"]): g for g in map(json.loads, SET_A_GOLD.read_text(encoding="utf-8").splitlines()) if g}
+   544	    out = []
+   545	    with open(SET_A_TASKS, encoding="utf-8-sig", newline="") as fh:
+   546	        for row in csv.DictReader(fh):
+   547	            fields = [f.strip() for f in row["output_fields"].split(",") if f.strip()]
+   548	            g = gold[row["id"]]
+   549	            values, meta = {}, {}
+   550	            for f in fields:
+   551	                v, notes = g["gold"].get(f), g.get("trap")
+   552	                if isinstance(v, str) and v.startswith("AMBIGUOUS"):
+   553	                    # Task 16: the gold note says an honest "unclear" scores, so the key is not-found.
+   554	                    notes, v = f"{v}. {notes}", None
+   555	                meta[f] = {"expected_type": "not_found" if v is None else "sourced"}
+   556	                if (g.get("accept") or {}).get(f):
+   557	                    meta[f]["accept"] = g["accept"][f]
+   558	                if notes:
+   559	                    meta[f]["notes"] = f"About the whole task (known wrong answers and tolerances): {notes}"
+   560	                values[f] = v
+   561	            out.append(Task(set="A", id=row["id"], category=row["category"], scoring="fields",
+   562	                            request={"query": row["task"], "outputSchema": _schema_from_fields(fields)},
+   563	                            gold=values, gold_meta=meta,
+   564	                            as_of=g.get("as_of"), trap=g.get("trap")))
+   565	    return out
+   566	
+   567	
+   568	def load_set_b() -> list[Task]:
+   569	    out = []
+   570	    for line in SET_B.read_text(encoding="utf-8").splitlines():
+   571	        if not line.strip():
+   572	            continue
+   573	        t = json.loads(line)
+   574	        out.append(Task(set="B", id=t["id"], category=t["category"], scoring=t["scoring"],
+   575	                        request=t["request"], gold=t["gold"], gold_meta=t.get("gold_meta") or {},
+   576	                        rubric=t.get("rubric"), as_of=t.get("as_of"), volatile=bool(t.get("volatile")),
+   577	                        trap=t.get("trap")))
+   578	    return out
+   579	
+   580	
+   581	def load_tasks(sets: list[str], ids: list[str] | None = None) -> list[Task]:
+   582	    tasks: list[Task] = []
+   583	    if "A" in sets:
+   584	        tasks += load_set_a()
+   585	    if "B" in sets:
+   586	        tasks += load_set_b()
+   587	    if ids:
+   588	        wanted = set(ids)
+   589	        tasks = [t for t in tasks if t.id in wanted or t.key in wanted]
+   590	    return tasks
+   591	
+   592	
+   593	@dataclass
+   594	class GoldField:
+   595	    """One scored unit. path: "ceo", "rows[Back Market].ceo", "items", "report"."""
+   596	
+   597	    path: str
+   598	    kind: str                 # "scalar" | "cell" | "list" | "rubric"
+   599	    gold: Any                 # None means the right answer is "not found"
+   600	    meta: dict                # accept, expected_type, ...
+   601	    row_key: str | None = None
+   602	    column: str | None = None
+   603	
+   604	
+   605	def flatten_gold(task: Task) -> list[GoldField]:
+   606	    """Cells whose meta says "scored": false were dropped from the key (weak sources) and are skipped.
+   607	
+   608	    Set B writes a cell's meta in one of two ways: gold_meta["rows"][company][column], or
+   609	    gold_meta["rows[0].column"].
+   610	    """
+   611	    out: list[GoldField] = []
+   612	    key = task.table_key
+   613	    if key:
+   614	        meta_rows = (task.gold_meta.get("rows") or {})
+   615	        for i, row in enumerate(task.gold.get("rows") or []):
+   616	            rk = str(row[key])
+   617	            for col, val in row.items():
+   618	                if col == key:
+   619	                    continue
+   620	                meta = (meta_rows.get(rk) or {}).get(col) or task.gold_meta.get(f"rows[{i}].{col}") or {}
+   621	                if meta.get("scored") is False:
+   622	                    continue
+   623	                out.append(GoldField(path=f"rows[{rk}].{col}", kind="cell", gold=val, meta=meta,
+   624	                                     row_key=rk, column=col))
+   625	        return out
+   626	    for name, val in task.gold.items():
+   627	        meta = task.gold_meta.get(name) or {}
+   628	        if task.rubric and name == "report":
+   629	            out.append(GoldField(path=name, kind="rubric", gold=None, meta={"rubric": task.rubric}))
+   630	        elif isinstance(val, list):
+   631	            out.append(GoldField(path=name, kind="list", gold=val, meta=meta))
+   632	        else:
+   633	            out.append(GoldField(path=name, kind="scalar", gold=val, meta=meta))
+   634	    return out
+   635	
+   636	
+   637	def expected_type(f: GoldField) -> str:
+   638	    if f.kind == "rubric":
+   639	        return "sourced"
+   640	    return (f.meta or {}).get("expected_type") or ("not_found" if f.gold is None else "sourced")

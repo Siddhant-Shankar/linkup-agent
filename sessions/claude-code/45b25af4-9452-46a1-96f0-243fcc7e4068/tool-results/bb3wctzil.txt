@@ -1,0 +1,583 @@
+     1	"""Set B scored again with three corrected gold answers, for both agents. The frozen tasks and scores are not changed.
+     2	
+     3	    uv run python -m bench.analysis.corrected     writes results/analysis/setB_corrected.csv and setB_corrected.json
+     4	
+     5	Only these three cells are scored again, by code, with the same rule for both agents. Found after the results were
+     6	seen, so the frozen scores stay the headline. The facts were checked with plain web search on 2026-12-06.
+     7	"""
+     8	from __future__ import annotations
+     9	
+    10	import csv
+    11	import json
+    12	
+    13	from bench.model import RESULTS, ROOT
+    14	from bench.score import _group_metrics, _round_parts, latest_records, norm
+    15	
+    16	SWEEP = RESULTS / "setB-v2"
+    17	OUT = ROOT / "results" / "analysis"
+    18	KEPT = ["tasks", "fields", "right", "partial", "wrong", "blank", "tasks_right", "cost_usd", "cost_per_correct_task"]
+    19	
+    20	# (task, field) -> (corrected key: cities that count, or the round; why; source)
+    21	CORRECTIONS = {
+    22	    ("B07", "rows[Glean].hq_city"): (
+    23	        ["Palo Alto", "San Francisco"],
+    24	        "Glean's website gives 634 2nd Street, San Francisco; its June 2025 release is datelined Palo Alto. Both count.",
+    25	        "https://www.glean.com/"),
+    26	    ("B08", "rows[Starling Bank].latest_round"): (
+    27	        "Internal fundraise, £130.5M, 2022-04",
+    28	        "Newer than the frozen key's March 2021 round.",
+    29	        "https://www.starlingbank.com/news/starling-announces-internal-fundraising/"),
+    30	    ("B08", "rows[bunq].latest_round"): (
+    31	        "Capital injection, €29M, 2024-03",
+    32	        "Newer than the frozen key's July 2023 round. Signed in March 2024, reported in April.",
+    33	        "https://www.eu-startups.com/2024/04/amsterdam-based-neobank-bunq-raises-e29-million-to-expand-in-the-uk-and-the-us/"),
+    34	}
+    35	
+    36	
+    37	def is_right(value, key) -> bool:
+    38	    if value is None:
+    39	        return False
+    40	    if isinstance(key, list):
+    41	        return norm(value).removesuffix(" city") in {norm(k) for k in key}
+    42	    # A round: the same amount, a month either way (decision 25). These raises have no series letter, so labels don't count.
+    43	    (vm, vd, _), (km, kd, _) = _round_parts(value), _round_parts(key)
+    44	    return bool(vm and vd) and vm <= km and all(abs(d - kd[0]) <= 1 for d in vd)
+    45	
+    46	
+    47	def _jsonl(path) -> list[dict]:
+    48	    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    49	
+    50	
+    51	def rescore() -> tuple[list[dict], dict]:
+    52	    """(one line per re-scored answer, {"exa low": {"frozen": metrics, "corrected": metrics}, ...})."""
+    53	    frozen = [s for s in _jsonl(SWEEP / "scores_v2.jsonl") if s["effort"] in ("low", "medium") and s["method"] != "no_run"]
+    54	    runs = latest_records(_jsonl(SWEEP / "runs.jsonl"))
+    55	    new, lines = [], []
+    56	    for s in frozen:
+    57	        fix = CORRECTIONS.get((s["task_id"], s["path"]))
+    58	        if fix:
+    59	            ok = is_right(s["value"], fix[0])
+    60	            status = "right" if ok else "blank" if s["value"] is None else "wrong"
+    61	            lines.append({"task": s["task_id"], "field": s["path"], "agent": s["agent"], "effort": s["effort"],
+    62	                          "answer": s["value"], "frozen_key": s["gold"],
+    63	                          "corrected_key": " or ".join(fix[0]) if isinstance(fix[0], list) else fix[0],
+    64	                          "frozen_status": s["status"], "corrected_status": status, "why": fix[1], "source": fix[2]})
+    65	            s = {**s, "score": float(ok), "status": status}
+    66	        new.append(s)
+    67	    out = {}
+    68	    for agent in ("exa", "linkup"):
+    69	        for effort in ("low", "medium"):
+    70	            recs = [r for k, r in runs.items() if (k[2], k[3]) == (agent, effort)]
+    71	            pick = lambda rows: {k: v for k, v in _group_metrics(  # noqa: E731
+    72	                [r for r in rows if (r["agent"], r["effort"]) == (agent, effort)], recs).items() if k in KEPT}
+    73	            out[f"{agent} {effort}"] = {"frozen": pick(frozen), "corrected": pick(new)}
+    74	    return lines, out
+    75	
+    76	
+    77	def main() -> None:
+    78	    lines, groups = rescore()
+    79	    OUT.mkdir(parents=True, exist_ok=True)
+    80	    with open(OUT / "setB_corrected.csv", "w", encoding="utf-8", newline="") as fh:
+    81	        w = csv.DictWriter(fh, list(lines[0]), lineterminator="\n")
+    82	        w.writeheader()
+    83	        w.writerows(lines)
+    84	    (OUT / "setB_corrected.json").write_text(json.dumps(groups, indent=2) + "\n", encoding="utf-8", newline="\n")
+    85	    for x in lines:
+    86	        print(f"{x['task']} {x['field']:36} {x['agent']:7} {x['effort']:7} {x['frozen_status']:6} -> {x['corrected_status']:6} {x['answer']}")
+    87	    for name, g in groups.items():
+    88	        a, b = g["frozen"], g["corrected"]
+    89	        print(f"{name:14} right {a['right']} -> {b['right']} of {a['fields']}; wrong {a['wrong']} -> {b['wrong']}; "
+    90	              f"blank {a['blank']} -> {b['blank']}; tasks {a['tasks_right']} -> {b['tasks_right']}")
+    91	
+    92	
+    93	if __name__ == "__main__":
+    94	    main()
+    95	"""Every Set B field our agent lost at low and medium, with a cause and a label (decision 15).
+    96	
+    97	    uv run python -m bench.analysis.lost     writes results/analysis/setB_losses.csv; reads the sweep, changes nothing in it
+    98	
+    99	Labels: retrieval (the right page never came back), reading (it came back, the fact was missed), reasoning
+   100	(the fact was read, the answer was wrong), harness (our loop, budget or check got in the way), key (our answer
+   101	key is in doubt). The traces keep the URLs a search returned, not its snippets, so "came back" is judged by URL
+   102	(bench.analysis.urls lists them). corrected_status is the field under the corrected keys (bench.analysis.corrected).
+   103	
+   104	Code labels what the traces settle: values the citation check rejected, cells the budget never reached, reports.
+   105	HAND holds the rest, one line each with the evidence.
+   106	"""
+   107	from __future__ import annotations
+   108	
+   109	import csv
+   110	import json
+   111	import re
+   112	from collections import Counter
+   113	
+   114	from bench.analysis.corrected import CORRECTIONS, is_right
+   115	from bench.model import RESULTS, ROOT, flatten_gold, load_set_b
+   116	from bench.score import rule_score
+   117	
+   118	SWEEP = RESULTS / "setB-v2"
+   119	OUT = ROOT / "results" / "analysis" / "setB_losses.csv"
+   120	COLUMNS = ["effort", "task", "field", "gold", "our_value", "status", "corrected_status", "cause", "label", "labelled_by", "rejected_value",
+   121	           "never_researched", "our_source", "evidence", "exa_value", "exa_status"]
+   122	
+   123	CHECK, STALE, BUDGET, SOURCE, MEANING, KEY, REPORT = ("check", "stale", "budget", "source", "meaning", "key", "report")
+   124	
+   125	# (efforts, task, field or row, cause, label, evidence). A row name covers every lost cell of that row
+   126	# that code did not settle.
+   127	L, M, LM = ("low",), ("medium",), ("low", "medium")
+   128	HAND = [
+   129	    # right values the rule scorer cannot match by itself
+   130	    (L, "B08", "rows[TravelPerk].latest_round", CHECK, "harness", "'Series E, 200000000, 2025-01' is the key's round; the quote has no date"),
+   131	    (L, "B29", "digital_omnibus_status", CHECK, "harness", "the rejected value says adopted and in force, as the key does"),
+   132	    (M, "B10", "rows[Micron Technology].fiscal_quarter", CHECK, "harness", "'FQ4-26' is Q4 fiscal 2026"),
+   133	    # an older period or funding round given as the latest
+   134	    (L, "B07", "rows[Sierra].latest_round", STALE, "harness", "the model then searched 'Sierra Series F $1.75 billion' and the row's search limit refused it"),
+   135	    (M, "B07", "rows[Sierra].latest_round", STALE, "retrieval", "only profiles with the May round were cited"),
+   136	    (L, "B07", "rows[Supabase].latest_round", STALE, "retrieval", "no page on the October raise came back"),
+   137	    (M, "B08", "rows[Monzo].latest_round", STALE, "retrieval", "no page on the May 2024 top-up came back"),
+   138	    (L, "B10", "rows[Dell Technologies]", STALE, "retrieval", "the batch search returned the February 2026 release"),
+   139	    (M, "B10", "rows[Dell Technologies]", STALE, "harness", "the row run found Q3 fiscal 2027; the batch cells from the older release were kept"),
+   140	    (L, "B10", "rows[Intuit]", STALE, "harness", "the model searched for the first-quarter release and the row's search limit refused it"),
+   141	    (M, "B10", "rows[Intuit]", STALE, "harness", "the row run found Q1 fiscal 2027; the batch cell from the older release was kept"),
+   142	    (LM, "B10", "rows[Medtronic]", STALE, "retrieval", "only earlier Medtronic releases came back"),
+   143	    (L, "B10", "rows[Deere & Company]", STALE, "reading", "an article on the fourth-quarter release came back in the batch search"),
+   144	    (L, "B10", "rows[Nike]", STALE, "harness", "the row run found Q1 fiscal 2027; the batch cell from the older release was kept"),
+   145	    (M, "B10", "rows[Walmart]", STALE, "harness", "the row run found Q3 fiscal 2027; the batch cell from the older release was kept"),
+   146	    (M, "B10", "rows[Target]", STALE, "retrieval", "the third-quarter release did not come back"),
+   147	    (M, "B10", "rows[HP Inc.]", STALE, "retrieval", "the fourth-quarter release did not come back"),
+   148	    (L, "B12", "rows[Siemens]", STALE, "harness", "the model searched for the fiscal 2026 results and the row's search limit refused it"),
+   149	    (M, "B12", "rows[Siemens]", STALE, "harness", "the search for the fiscal 2026 results failed: the model passed an invalid to_date"),
+   150	    # the page used gives another value, or less detail than the key
+   151	    (L, "B01", "rows[Walmart].ceo_since", SOURCE, "retrieval", "the page gives the month only"),
+   152	    (M, "B01", "rows[JPMorgan Chase].ceo_since", SOURCE, "retrieval", "MarketScreener says 2005-12-30; the key accepts 2005-12-31 and 2006"),
+   153	    (LM, "B05", "rows[Back Market].date_creation", SOURCE, "reading", "the company's register page came back; the date given is the court registration date"),
+   154	    (L, "B05", "rows[Ankorstore].date_creation", SOURCE, "retrieval", "Pappers gives a date one day off the key's register"),
+   155	    (L, "B05", "rows[Pennylane].date_creation", SOURCE, "retrieval", "societe.com gives another date than the key's register"),
+   156	    (LM, "B06", "rows[Too Good To Go].founded_year", SOURCE, "reading", "its about page says 2016; its history page says 2015"),
+   157	    (L, "B08", "rows[TravelPerk].hq_city", SOURCE, "reading", "a January 2025 page was cited; Wikipedia's page under the new name, Perk, came back"),
+   158	    (L, "B08", "rows[Monzo].latest_round", SOURCE, "retrieval", "answered not found; no page on the May 2024 top-up came back"),
+   159	    (M, "B17", "previous_role", SOURCE, "retrieval", "Infosys's profile page says 'management board'; its 2017 release has the key's title"),
+   160	    (M, "B17", "effective_date", SOURCE, "retrieval", "the profile page gives the month only"),
+   161	    # wrong person, definition or premise
+   162	    (LM, "B03", "rows[Euronext]", MEANING, "reasoning", "took the CEO of Euronext Amsterdam for the group's CEO"),
+   163	    (L, "B08", "rows[Feedzai].hq_city", MEANING, "reasoning", "took a press release dateline for the headquarters"),
+   164	    (L, "B09", "rows[Darktrace].status", MEANING, "reasoning", "'acquired' where the schema defines private-equity ownership as 'private'"),
+   165	    (L, "B22", "price_per_share_usd", MEANING, "reasoning", "gave the announced price of a merger that never closed"),
+   166	    (M, "B02", "rows[Fidelity National Information Services (FIS)].cfo_previous_employer", MEANING, "reasoning", "gave the employer before FIS; she was promoted inside FIS"),
+   167	    (M, "B08", "rows[Satispay].hq_city", MEANING, "reasoning", "gave a country for a city"),
+   168	    (M, "B08", "rows[Satispay].latest_round", MEANING, "reasoning", "found the 2026 capital increase and returned null because its closing was not confirmed"),
+   169	    # our key is in doubt
+   170	    (L, "B07", "rows[Glean].hq_city", KEY, "key", "Glean's website gives a San Francisco address, its 2025 release Palo Alto; the key accepts only Palo Alto"),
+   171	    (L, "B08", "rows[bunq].latest_round", KEY, "key", "answered not found; bunq raised EUR 29M in 2024, newer than the key's 2023 round"),
+   172	    (M, "B08", "rows[Starling Bank].latest_round", KEY, "key", "Starling raised GBP 130.5M in 2022, newer than the key's 2021 round; our check had rejected that answer"),
+   173	    (LM, "B21", "berlin_employees", KEY, "key", "a company-data site gives 305 for Vinted GmbH; the key says no figure is published"),
+   174	]
+   175	
+   176	
+   177	def _jsonl(path) -> list[dict]:
+   178	    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+   179	
+   180	
+   181	def _checks(events: list[dict], path: str, rows: list[dict]) -> tuple[str, list[dict]]:
+   182	    """(citation key, the citation checks of this field, in order)."""
+   183	    m = re.match(r"rows\[(.+)\]\.(\w+)$", path)
+   184	    if not m:
+   185	        return path, [e for e in events if e["kind"] == "verify" and e["field"] == path]
+   186	    i = next(i for i, r in enumerate(rows) if r["company"] == m[1])
+   187	    cell = f"rows[{i}].{m[2]}"
+   188	    return cell, [e for e in events if e["kind"] == "verify"
+   189	                  and (e["field"] == cell or (e["field"] == m[2] and e.get("row_index") == i))]
+   190	
+   191	
+   192	def losses() -> tuple[list[dict], list[tuple]]:
+   193	    """(one dict per lost field, wrong values the check kept out of the answer)."""
+   194	    tasks = {t.id: t for t in load_set_b()}
+   195	    gold = {(t.id, f.path): f for t in tasks.values() for f in flatten_gold(t)}
+   196	    runs = {(r["task_id"], r["effort"]): r for r in _jsonl(SWEEP / "runs.jsonl") if r["agent"] == "linkup"}
+   197	    scores = [s for s in _jsonl(SWEEP / "scores_v2.jsonl") if s["effort"] in LM and s["score"] is not None]
+   198	    exa = {(s["effort"], s["task_id"], s["path"]): s for s in scores if s["agent"] == "exa"}
+   199	    events: dict[str, list[dict]] = {}
+   200	    out, blocked, used = [], [], set()
+   201	    for s in (s for s in scores if s["agent"] == "linkup"):
+   202	        tid, path, run = s["task_id"], s["path"], runs[(s["task_id"], s["effort"])]
+   203	        ev = events.setdefault(run["run_id"], _jsonl(ROOT / "traces" / f"{run['run_id']}.jsonl"))
+   204	        cell, checks = _checks(ev, path, tasks[tid].gold.get("rows") or [])
+   205	        cite = run["citations"].get(cell) or {}
+   206	        never = "table budget used up" in (cite.get("reason") or "")
+   207	        rejected = [c for c in checks if c["status"] not in ("verified", "not_checked")] if s["value"] is None else []
+   208	        right = [c for c in rejected if rule_score(gold[(tid, path)], c["value"])[0] == 1]
+   209	        row = None
+   210	        if s["score"] < 1:
+   211	            hand = [i for i, h in enumerate(HAND) if s["effort"] in h[0] and h[1] == tid
+   212	                    and (path == h[2] or path.startswith(h[2] + "."))]
+   213	            if s["kind"] == "rubric":
+   214	                row = (REPORT, "harness", "code", "the report field held a source title or a sentence or two")
+   215	            elif right:
+   216	                row = (CHECK, "harness", "code", f"the check rejected the right value: {right[-1]['status']}")
+   217	            elif never and not rejected:
+   218	                row = (BUDGET, "harness", "code", "not filled by the batch search, and the budget ended before this row")
+   219	            else:
+   220	                if len(hand) != 1:
+   221	                    raise SystemExit(f"{s['effort']} {tid} {path}: needs exactly one HAND line, found {len(hand)}")
+   222	                used.add((hand[0], s["effort"]))
+   223	                row = (HAND[hand[0]][3], HAND[hand[0]][4], "hand", HAND[hand[0]][5])
+   224	            e, fix = exa[(s["effort"], tid, path)], CORRECTIONS.get((tid, path))
+   225	            last = (right or rejected or checks or [{}])[-1]
+   226	            out.append(dict(zip(COLUMNS, (
+   227	                s["effort"], tid, path, s["gold"], s["value"], s["status"],
+   228	                "right" if fix and is_right(s["value"], fix[0]) else s["status"], *row[:3], last["value"] if rejected else None,
+   229	                never, last.get("url"), row[3], e["value"] if s["kind"] != "rubric" else f"report, score {e['score']:.2f}",
+   230	                e["status"]))))
+   231	        if rejected and not right and s["kind"] != "rubric" and (row is None or row[0] not in (CHECK, KEY)):
+   232	            blocked.append((s["effort"], tid, path, rejected[-1]["value"]))
+   233	    unused = [(HAND[i][1:3], e) for i, h in enumerate(HAND) for e in h[0] if (i, e) not in used]
+   234	    if unused:
+   235	        raise SystemExit(f"HAND lines that match nothing: {unused}")
+   236	    return out, blocked
+   237	
+   238	
+   239	def main() -> None:
+   240	    rows, blocked = losses()
+   241	    OUT.parent.mkdir(parents=True, exist_ok=True)
+   242	    with open(OUT, "w", encoding="utf-8", newline="") as fh:
+   243	        w = csv.DictWriter(fh, COLUMNS, lineterminator="\n")
+   244	        w.writeheader()
+   245	        w.writerows(rows)
+   246	    print(f"{len(rows)} lost fields -> {OUT.relative_to(ROOT).as_posix()}")
+   247	    for cause, n in Counter(r["cause"] for r in rows).most_common():
+   248	        mine = [r for r in rows if r["cause"] == cause]
+   249	        print(f"  {cause:8} {n:3}  {dict(Counter(r['effort'] for r in mine))}  {dict(Counter(r['label'] for r in mine))}")
+   250	    print("labels:", dict(Counter(r["label"] for r in rows)), "| labelled by:", dict(Counter(r["labelled_by"] for r in rows)))
+   251	    print("right values rejected, then never researched again:", sum(r["cause"] == CHECK and r["never_researched"] for r in rows))
+   252	    print(f"wrong values the check kept out: {len(blocked)}")
+   253	    for b in blocked:
+   254	        print("  ", *b)
+   255	
+   256	
+   257	if __name__ == "__main__":
+   258	    main()
+   259	"""Every search and fetch our agent made on Set B at low and medium, with the URLs that came back.
+   260	
+   261	    uv run python -m bench.analysis.urls     writes results/analysis/setB_searches.csv
+   262	
+   263	This is the evidence behind the retrieval and reading labels in setB_losses.csv. An empty row means a call for the
+   264	whole task or table batch; otherwise it is the table row the call was for.
+   265	"""
+   266	from __future__ import annotations
+   267	
+   268	import csv
+   269	import json
+   270	
+   271	from bench.model import RESULTS, ROOT, load_set_b
+   272	
+   273	OUT = ROOT / "results" / "analysis" / "setB_searches.csv"
+   274	COLUMNS = ["effort", "task", "row", "tool", "query", "from_date", "to_date", "refused", "error", "urls"]
+   275	
+   276	
+   277	def main() -> None:
+   278	    rows_of = {t.id: t.gold.get("rows") for t in load_set_b()}
+   279	    out = []
+   280	    for line in (RESULTS / "setB-v2" / "runs.jsonl").read_text(encoding="utf-8").splitlines():
+   281	        run = json.loads(line)
+   282	        if run["agent"] != "linkup" or run["effort"] not in ("low", "medium"):
+   283	            continue
+   284	        for x in (ROOT / "traces" / f"{run['run_id']}.jsonl").read_text(encoding="utf-8").splitlines():
+   285	            e = json.loads(x)
+   286	            if e["kind"] == "tool_call":
+   287	                i, a = e.get("row_index"), e["args"]
+   288	                out.append([run["effort"], run["task_id"], "" if i is None else rows_of[run["task_id"]][i]["company"],
+   289	                            e["tool"], a.get("query") or a.get("url"), a.get("from_date"), a.get("to_date"),
+   290	                            e["refused"], e["error"], " ".join(e["urls"])])
+   291	    out.sort(key=lambda r: (r[0], r[1]))
+   292	    OUT.parent.mkdir(parents=True, exist_ok=True)
+   293	    with open(OUT, "w", encoding="utf-8", newline="") as fh:
+   294	        w = csv.writer(fh, lineterminator="\n")
+   295	        w.writerow(COLUMNS)
+   296	        w.writerows(out)
+   297	    bad = [r for r in out if "Invalid ISO date" in (r[8] or "")]
+   298	    print(f"{len(out)} calls -> {OUT.relative_to(ROOT).as_posix()}; refused {sum(bool(r[7]) for r in out)}; "
+   299	          f"failed on an invalid date {len(bad)} ({sum(r[0] == 'medium' for r in bad)} at medium)")
+   300	
+   301	
+   302	if __name__ == "__main__":
+   303	    main()
+   304	"""Fill the README's result tables from results/bench/*/summary*.json, and its causes table from
+   305	results/analysis/setB_losses.csv (bench.analysis.lost), so no number is typed by hand.
+   306	
+   307	    uv run python -m bench.readme_tables          rewrite the blocks between <!-- table:NAME --> and <!-- /table -->
+   308	    uv run python -m bench.readme_tables --check  exit 1 if the README is out of date
+   309	"""
+   310	from __future__ import annotations
+   311	
+   312	import csv
+   313	import json
+   314	import re
+   315	import sys
+   316	from collections import Counter
+   317	
+   318	from bench.model import RESULTS, ROOT
+   319	
+   320	README = ROOT / "README.md"
+   321	NAMES = {"exa": "Exa", "linkup": "Ours"}
+   322	
+   323	
+   324	def groups(path: str, set_name: str) -> dict[tuple[str, str], dict]:
+   325	    s = json.loads((RESULTS / path).read_text(encoding="utf-8"))
+   326	    return {(g["agent"], g["effort"]): g for g in s["sets"][set_name]}
+   327	
+   328	
+   329	def _usd(v: float, n: int = 3) -> str:
+   330	    return f"${v:.{n}f}"
+   331	
+   332	
+   333	ROWS = {
+   334	    "Tasks": lambda g: str(g["tasks"]),
+   335	    "Fields right": lambda g: f"{g['right']} of {g['fields']}" + (f" (+{g['partial']} partial)" if g["partial"] else ""),
+   336	    "Wrong": lambda g: str(g["wrong"]),
+   337	    "Blank": lambda g: str(g["blank"]),
+   338	    "Tasks fully right": lambda g: f"{g['tasks_right']} of {g['tasks']}",
+   339	    "Accuracy, categories weighted equally": lambda g: f"{g['unweighted_accuracy']:.3f}",
+   340	    "Total cost": lambda g: _usd(g["cost_usd"], 2),
+   341	    "Cost per fully right task": lambda g: _usd(g["cost_per_correct_task"]),
+   342	    "Citation precision": lambda g: f"{g['citation_precision']:.3f}",
+   343	    "Median time": lambda g: f"{g['latency_median_ms'] / 1000:.1f} s",
+   344	    "p90 time": lambda g: f"{g['latency_p90_ms'] / 1000:.1f} s",
+   345	}
+   346	
+   347	
+   348	def table(cols: list[tuple[str, dict]], rows: list[str]) -> str:
+   349	    out = ["| | " + " | ".join(h for h, _ in cols) + " |", "|---" * (len(cols) + 1) + "|"]
+   350	    return "\n".join(out + [f"| {r} | " + " | ".join(ROWS[r](g) for _, g in cols) + " |" for r in rows])
+   351	
+   352	
+   353	def by_effort(gs: dict, rows: list[str]) -> str:
+   354	    return table([(f"{NAMES[a]} {e}", gs[(a, e)]) for e in ("low", "medium", "high") for a in ("exa", "linkup")], rows)
+   355	
+   356	
+   357	def by_category(gs: dict) -> str:
+   358	    cols = [(a, e) for e in ("low", "medium") for a in ("exa", "linkup")]
+   359	    out = ["| Fields right | " + " | ".join(f"{NAMES[a]} {e}" for a, e in cols) + " |", "|---" * (len(cols) + 1) + "|"]
+   360	    for c in gs[cols[0]]["categories"]:
+   361	        cells = [gs[k]["categories"][c] for k in cols]
+   362	        out.append(f"| {c.replace('_', ' ')} ({cells[0]['tasks']} tasks) | " +
+   363	                   " | ".join(f"{x['right']} of {x['fields']}" for x in cells) + " |")
+   364	    return "\n".join(out)
+   365	
+   366	
+   367	# cause in setB_losses.csv -> (what the README calls it, the change it suggests)
+   368	CAUSES = {
+   369	    "check": ("Our citation check rejected a right answer",
+   370	              'Accept category words and ordinals by meaning ("third quarter" = Q3), and check each part of a combined value separately'),
+   371	    "stale": ("Stale latest period or funding round",
+   372	              "Search each company's latest release by name and date, and let a newer period replace the batch search's older cells"),
+   373	    "budget": ("The table budget ran out before the row was researched",
+   374	               "Fill a column missing in many rows with one more batch search before running rows one by one"),
+   375	    "source": ("The page we used had another value or less detail than the key", "None planned"),
+   376	    "meaning": ("Wrong person, definition or premise", "None planned"),
+   377	    "key": ("Our key is wrong or in doubt", "See corrected keys above and B21 below"),
+   378	    "report": ("Written report scored 0", "Write reports in a separate step and check their claims one by one"),
+   379	}
+   380	
+   381	
+   382	def causes() -> str:
+   383	    with open(ROOT / "results" / "analysis" / "setB_losses.csv", encoding="utf-8", newline="") as fh:
+   384	        rows = list(csv.DictReader(fh))
+   385	    out = ["| | Cause | Low | Medium | Total | Label | Next change |", "|---" * 7 + "|"]
+   386	    for i, (c, n) in enumerate(Counter(r["cause"] for r in rows).most_common(), 1):
+   387	        mine = [r for r in rows if r["cause"] == c]
+   388	        effort, label = Counter(r["effort"] for r in mine), Counter(r["label"] for r in mine).most_common()
+   389	        labels = label[0][0] if len(label) == 1 else ", ".join(f"{k} {v}" for k, v in label)
+   390	        out.append(f"| {i} | {CAUSES[c][0]} | {effort['low']} | {effort['medium']} | {n} | {labels} | {CAUSES[c][1]} |")
+   391	    effort, label = Counter(r["effort"] for r in rows), Counter(r["label"] for r in rows).most_common()
+   392	    out.append(f"| | All lost fields | {effort['low']} | {effort['medium']} | {len(rows)} | "
+   393	               + ", ".join(f"{k} {v}" for k, v in label) + " | |")
+   394	    return "\n".join(out)
+   395	
+   396	
+   397	def corrected() -> str:
+   398	    g = json.loads((ROOT / "results" / "analysis" / "setB_corrected.json").read_text(encoding="utf-8"))
+   399	    out = ["| | Fields right, frozen | Fields right, corrected | Wrong, frozen | Wrong, corrected |", "|---" * 5 + "|"]
+   400	    for e in ("low", "medium"):
+   401	        for a in ("exa", "linkup"):
+   402	            f, c = g[f"{a} {e}"]["frozen"], g[f"{a} {e}"]["corrected"]
+   403	            out.append(f"| {NAMES[a]} {e} | {f['right']} of {f['fields']} | {c['right']} of {c['fields']} | {f['wrong']} | {c['wrong']} |")
+   404	    return "\n".join(out)
+   405	
+   406	
+   407	def tables() -> dict[str, str]:
+   408	    a1 = groups("setA-v1/summary.json", "A")
+   409	    like1, like2 = groups("setA-v1/summary_v2.json", "A"), groups("setA-v2/summary_v2.json", "A")   # both with check v2
+   410	    b = groups("setB-v2/summary_v2.json", "B")
+   411	    base = ["Tasks", "Fields right", "Wrong", "Blank", "Tasks fully right", "Total cost", "Cost per fully right task"]
+   412	    return {
+   413	        "set-a": by_effort(a1, base + ["Median time", "p90 time"]),
+   414	        "set-a-post-hoc": table([("Ours low, `v1-frozen` runs", like1[("linkup", "low")]),
+   415	                                 ("Ours low, `v2-frozen` runs", like2[("linkup", "low")])], base[1:]),
+   416	        "set-b": by_effort(b, base + ["Accuracy, categories weighted equally", "Citation precision", "Median time", "p90 time"]),
+   417	        "set-b-categories": by_category(b),
+   418	        "set-b-corrected": corrected(),
+   419	        "set-b-causes": causes(),
+   420	    }
+   421	
+   422	
+   423	def fill(text: str) -> str:
+   424	    for name, body in tables().items():
+   425	        pat = re.compile(rf"(<!-- table:{re.escape(name)} -->\n).*?(<!-- /table -->)", re.S)
+   426	        text, n = pat.subn(lambda m: f"{m[1]}{body}\n{m[2]}", text)
+   427	        if n != 1:
+   428	            raise SystemExit(f"README.md needs exactly one table:{name} block, found {n}")
+   429	    return text
+   430	
+   431	
+   432	def main() -> int:
+   433	    old = README.read_text(encoding="utf-8")
+   434	    new = fill(old)
+   435	    if "--check" in sys.argv:
+   436	        print("up to date" if new == old else "README tables are out of date")
+   437	        return int(new != old)
+   438	    README.write_text(new, encoding="utf-8", newline="\n")
+   439	    return 0
+   440	
+   441	
+   442	if __name__ == "__main__":
+   443	    sys.exit(main())
+   444	"""M5 done-when: run the 20-row probe-2 table once and score it against the reference answers.
+   445	
+   446	    uv run python bench/table_m5.py [--effort low] [--out results/m5_table_low.json]
+   447	    uv run python bench/table_m5.py --score-only results/m5_table_low.json
+   448	
+   449	A cell is right when it contains an accepted value (case and accents ignored); co-CEO cells
+   450	("A+B" in the reference) need both surnames. A row is right when all three cells are right.
+   451	Null cells are counted apart from wrong ones.
+   452	"""
+   453	from __future__ import annotations
+   454	
+   455	import argparse
+   456	import asyncio
+   457	import json
+   458	import sys
+   459	import unicodedata
+   460	from pathlib import Path
+   461	
+   462	ROOT = Path(__file__).resolve().parents[1]
+   463	REQ = ROOT / "examples" / "table_probe2_20.json"
+   464	REF = ROOT / "examples" / "table_probe2_20_reference.json"
+   465	
+   466	
+   467	def fold(s) -> str:
+   468	    s = unicodedata.normalize("NFKD", str(s)).lower()
+   469	    return "".join(c for c in s if not unicodedata.combining(c))
+   470	
+   471	
+   472	def cell_right(value, accepted: list) -> bool:
+   473	    if value is None:
+   474	        return False
+   475	    v = fold(value)
+   476	    for a in accepted:
+   477	        if isinstance(a, int):
+   478	            if str(a) == v.strip():
+   479	                return True
+   480	        elif all(fold(part) in v for part in a.split("+")):
+   481	            return True
+   482	    return False
+   483	
+   484	
+   485	def score(result: dict) -> dict:
+   486	    ref = json.loads(REF.read_text(encoding="utf-8"))["rows"]
+   487	    rows = result["output"]["structured"]["rows"]
+   488	    cites = result["citations"]
+   489	    out = {"rows": len(rows), "rows_right": 0, "cells": 0, "right": 0, "wrong": 0, "null": 0,
+   490	           "unverified_non_null": 0, "misses": []}
+   491	    for i, row in enumerate(rows):
+   492	        acc = ref[row["company"]]
+   493	        ok_row = True
+   494	        for col, accepted in acc.items():
+   495	            out["cells"] += 1
+   496	            v = row.get(col)
+   497	            c = cites.get(f"rows[{i}].{col}") or {}
+   498	            if v is not None and c.get("citation_status") != "verified":
+   499	                out["unverified_non_null"] += 1
+   500	            if v is None:
+   501	                out["null"] += 1
+   502	                ok_row = False
+   503	                out["misses"].append(f"{row['company']}.{col}: null ({c.get('reason')})")
+   504	            elif cell_right(v, accepted):
+   505	                out["right"] += 1
+   506	            else:
+   507	                out["wrong"] += 1
+   508	                ok_row = False
+   509	                out["misses"].append(f"{row['company']}.{col}: {v!r} (accepted {accepted})")
+   510	        out["rows_right"] += ok_row
+   511	    t = result.get("table") or {}
+   512	    out["cost"] = result["costDollars"]["total"]
+   513	    out["cap"] = t.get("capDollars")
+   514	    out["exa_price"] = t.get("exaPriceDollars")
+   515	    out["stats"] = {k: t.get(k) for k in ("batchFilled", "gapRows", "gapFilled", "skippedRows",
+   516	                                          "batchUsd", "gapUsd")}
+   517	    out["seconds"] = result["timing"]["ms"] / 1000
+   518	    return out
+   519	
+   520	
+   521	async def run(effort: str) -> dict:
+   522	    sys.path.insert(0, str(ROOT / "src"))
+   523	    from dotenv import load_dotenv
+   524	
+   525	    from lagent import agent
+   526	    from lagent.recorder import JsonlRecorder
+   527	
+   528	    load_dotenv(ROOT / ".env")
+   529	    req = json.loads(REQ.read_text(encoding="utf-8"))
+   530	    req["effort"] = effort
+   531	    with JsonlRecorder(ROOT / "traces") as rec:
+   532	        return await agent.run(req, on_event=rec)
+   533	
+   534	
+   535	def main() -> int:
+   536	    if hasattr(sys.stdout, "reconfigure"):
+   537	        sys.stdout.reconfigure(encoding="utf-8")
+   538	    ap = argparse.ArgumentParser()
+   539	    ap.add_argument("--effort", default="low")
+   540	    ap.add_argument("--out")
+   541	    ap.add_argument("--score-only")
+   542	    a = ap.parse_args()
+   543	    if a.score_only:
+   544	        result = json.loads(Path(a.score_only).read_text(encoding="utf-8"))
+   545	    else:
+   546	        result = asyncio.run(run(a.effort))
+   547	        out = Path(a.out or ROOT / "results" / f"m5_table_{a.effort}.json")
+   548	        out.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+   549	        print(f"result: {out}  trace: traces/{result['traceId']}.jsonl  "
+   550	              f"status {result['status']}  stop {result['stopReason']}")
+   551	    s = score(result)
+   552	    print(json.dumps({k: v for k, v in s.items() if k != "misses"}, indent=1))
+   553	    for m in s["misses"]:
+   554	        print("  miss:", m)
+   555	    return 0
+   556	
+   557	
+   558	if __name__ == "__main__":
+   559	    raise SystemExit(main())
+results/bench:
+dryrun-2026-12-06
+setA-v1
+setA-v2
+setB-v2
+
+tests:
+__pycache__
+fixtures
+test_agent.py
+test_bench_run.py
+test_bench_score.py
+test_cli.py
+test_gate.py
+test_ledger.py
+test_llm.py
+test_migrations.py
+test_shape.py
+test_store.py
+test_table.py
+test_tools.py
+test_trace.py
+test_valuecheck.py
+test_verify.py

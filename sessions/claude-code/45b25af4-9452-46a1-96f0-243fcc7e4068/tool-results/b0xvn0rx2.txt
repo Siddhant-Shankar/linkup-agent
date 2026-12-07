@@ -1,0 +1,662 @@
+     1	# Linkup Agent
+     2	
+     3	Exa's Agent is more accurate. On our blind 30-task set it got 335 of 371 fields right at low effort against our 306, and 350 against 312 at medium. At low we give fewer wrong answers (25 against 31) but leave more blank (40 against 3); at medium we give more wrong answers (28 against 19). At high, on 6 tasks, we cost $0.25 per fully right task against $0.75.
+     4	
+     5	## What it is
+     6	
+     7	A research agent whose only web tools are Linkup `/search` and `/fetch`. Inputs: `query`, `effort`, optional `outputSchema` and `input.data` rows, in the shape of Exa Agent's API.
+     8	
+     9	Every field has a value with a URL and a quote, or null with a reason. Code checks that the URL was seen in the run, the quote is on the page, and the quote states the value. A failing value becomes null.
+    10	
+    11	Every run writes a trace of each search, fetch and model call, with tokens, dollars and time.
+    12	
+    13	| Effort | Model | Cap | Searches | Fetches |
+    14	|---|---|---|---|---|
+    15	| low | Claude Haiku 5.5 | $0.025 | up to 3 | up to 2 |
+    16	| medium | Claude Sonnet 5.5 | $0.10 | up to 6 | up to 6 |
+    17	| high | Claude Opus 5.5 | $0.50 | up to 16 | up to 15 |
+    18	
+    19	The cap is Exa Agent's price for that effort and covers Linkup and Claude together. Tables (`input.data`) have twice the cap.
+    20	
+    21	## Run it
+    22	
+    23	Needs Python 3.12, [uv](https://docs.astral.sh/uv/), and Anthropic and Linkup API credentials. No database.
+    24	
+    25	```bash
+    26	git clone https://github.com/Siddhant-Shankar/linkup-agent.git
+    27	cd linkup-agent
+    28	uv sync
+    29	cp .env.example .env   # fill in LINKUP_API_KEY and ANTHROPIC_API_KEY
+    30	uv run lagent run --request examples/request_datadog.json
+    31	```
+    32	
+    33	That request costs about $0.006 and prints each field with its source, the cost and the trace path.
+    34	
+    35	```bash
+    36	# your own question
+    37	uv run lagent run "Who is the CEO of Doctolib?" --fields ceo --effort medium
+    38	# a 20-row table, at most $0.05
+    39	uv run lagent run --request examples/table_probe2_20.json
+    40	# offline tests
+    41	uv run pytest -q
+    42	# our agent on Set A, at most $0.75
+    43	uv run python -m bench.run --sweep my-run --sets A --agents linkup --efforts low
+    44	# score it
+    45	uv run python -m bench.score --sweep my-run
+    46	```
+    47	
+    48	Running Exa needs `EXA_API_KEY`. Set `DATABASE_URL` to also store runs in Postgres (Alembic migrations in `migrations/`).
+    49	
+    50	## Architecture
+    51	
+    52	Plain Python, our own tool loop on the Claude Messages API, no agent framework.
+    53	
+    54	A run: search the question as typed; the model searches and fetches in parallel, then submits; code pushes back once if a "latest" answer has no recent source or "not found" came too early; code checks every citation; one repair turn; failures become null.
+    55	
+    56	Tables: one search and one Haiku extraction per 5 rows, then a small run per row with gaps until the budget ends.
+    57	
+    58	- Loop and modules: [docs/diagrams/agent-loop.md](docs/diagrams/agent-loop.md)
+    59	- Storage: [docs/architecture.md](docs/architecture.md)
+    60	- Decisions and reasons: [DECISIONS.md](DECISIONS.md)
+    61	- Scaling, not built: [docs/scaling.md](docs/scaling.md)
+    62	
+    63	## Benchmark design
+    64	
+    65	Set A: Linkup's 30 sample tasks, unchanged. Set B: 30 tasks we wrote from what earlier probes showed: 12 enrichment tables, 6 executive changes, 6 unanswerable or false-premise questions, 2 multi-step, 2 lists, 2 deep research. Tables are 321 of its 371 fields, so we also report accuracy with each category weighted equally.
+    66	
+    67	Both agents get the same request. Exact rules score what they can; a blind Claude Opus 5.5 judge scores the rest. The same code checks both agents' citations. Set B's gold answers came from research without Exa or Linkup.
+    68	
+    69	Git tags:
+    70	
+    71	- `v1-frozen`: the agent that ran Set A.
+    72	- `v2-frozen`: the agent after Set A's results (looser number and date matching in the citation check, plus a repair turn at low).
+    73	- `set-b-frozen`: Set B's tasks and answers, tagged before either agent ran them.
+    74	
+    75	Set A: low on 30 tasks, medium on 10, high on 3. Set B: low and medium on 30, high on 6. We kept high small to limit Exa spend: all of Set B at all three efforts costs $18.75, we had about $15.50 of credit left, and we did not buy more. One run per task.
+    76	
+    77	After Set A's runs, we widened one gold answer: task 2 accepts either of two Mistral funding rounds, moving both agents from 3 to 5 of 5 fields at high. After Set B's runs started and before scoring, we added the written "one month either way" rule for funding rounds to the scorer.
+    78	
+    79	Runs and scores: `results/bench/`. Traces: `traces/`. Notes per sweep: [Set A](results/bench/setA-v1/NOTES.md), [Set A post-hoc](results/bench/setA-v2/NOTES.md), [Set B](results/bench/setB-v2/NOTES.md) (its cause counts are replaced by the table below).
+    80	
+    81	## Results: Set A
+    82	
+    83	Headline, `v1-frozen`.
+    84	
+    85	<!-- table:set-a -->
+    86	| | Exa low | Ours low | Exa medium | Ours medium | Exa high | Ours high |
+    87	|---|---|---|---|---|---|---|
+    88	| Tasks | 30 | 30 | 10 | 10 | 3 | 3 |
+    89	| Fields right | 53 of 55 | 46 of 55 | 15 of 17 | 15 of 17 | 5 of 5 | 5 of 5 |
+    90	| Wrong | 2 | 1 | 2 | 0 | 0 | 0 |
+    91	| Blank | 0 | 8 | 0 | 2 | 0 | 0 |
+    92	| Tasks fully right | 28 of 30 | 22 of 30 | 8 of 10 | 8 of 10 | 3 of 3 | 3 of 3 |
+    93	| Total cost | $0.75 | $0.30 | $1.00 | $0.32 | $1.50 | $0.24 |
+    94	| Cost per fully right task | $0.027 | $0.014 | $0.125 | $0.040 | $0.500 | $0.079 |
+    95	| Median time | 8.4 s | 12.9 s | 12.5 s | 8.5 s | 33.3 s | 22.8 s |
+    96	| p90 time | 12.6 s | 20.6 s | 33.1 s | 19.3 s | 37.4 s | 24.7 s |
+    97	<!-- /table -->
+    98	
+    99	Post-hoc, not a headline: the same 30 tasks at low after we changed the agent in response to the results above. Both columns use the newer citation check, which takes the first from 46 to 47. Answers also changed between runs by more than the gain.
+   100	
+   101	<!-- table:set-a-post-hoc -->
+   102	| | Ours low, `v1-frozen` runs | Ours low, `v2-frozen` runs |
+   103	|---|---|---|
+   104	| Fields right | 47 of 55 | 48 of 55 |
+   105	| Wrong | 1 | 2 |
+   106	| Blank | 7 | 5 |
+   107	| Tasks fully right | 23 of 30 | 25 of 30 |
+   108	| Total cost | $0.30 | $0.31 |
+   109	| Cost per fully right task | $0.013 | $0.012 |
+   110	<!-- /table -->
+   111	
+   112	Citation precision on Set A is level: 0.917 for Exa and 0.911 for ours at low, with the same check as Set B.
+   113	
+   114	## Results: Set B
+   115	
+   116	Agent `v2-frozen`, blind: neither agent had seen these tasks.
+   117	
+   118	<!-- table:set-b -->
+   119	| | Exa low | Ours low | Exa medium | Ours medium | Exa high | Ours high |
+   120	|---|---|---|---|---|---|---|
+   121	| Tasks | 30 | 30 | 30 | 30 | 6 | 6 |
+   122	| Fields right | 335 of 371 (+2 partial) | 306 of 371 | 350 of 371 (+2 partial) | 312 of 371 | 21 of 23 (+2 partial) | 21 of 23 |
+   123	| Wrong | 31 | 25 | 19 | 28 | 0 | 2 |
+   124	| Blank | 3 | 40 | 0 | 31 | 0 | 0 |
+   125	| Tasks fully right | 19 of 30 | 13 of 30 | 20 of 30 | 15 of 30 | 4 of 6 | 4 of 6 |
+   126	| Total cost | $0.75 | $0.71 | $3.00 | $2.65 | $3.00 | $1.01 |
+   127	| Cost per fully right task | $0.039 | $0.055 | $0.150 | $0.177 | $0.750 | $0.252 |
+   128	| Accuracy, categories weighted equally | 0.934 | 0.873 | 0.927 | 0.872 | 0.982 | 0.944 |
+   129	| Citation precision | 0.793 | 0.987 | 0.853 | 0.967 | 1.000 | 1.000 |
+   130	| Median time | 12.6 s | 19.7 s | 24.9 s | 23.1 s | 10.5 s | 31.0 s |
+   131	| p90 time | 20.7 s | 36.2 s | 49.6 s | 30.3 s | 94.9 s | 65.3 s |
+   132	<!-- /table -->
+   133	
+   134	<!-- table:set-b-categories -->
+   135	| Fields right | Exa low | Ours low | Exa medium | Ours medium |
+   136	|---|---|---|---|---|
+   137	| deep research (2 tasks) | 10 of 12 | 9 of 12 | 10 of 12 | 8 of 12 |
+   138	| enrichment (12 tasks) | 289 of 321 | 263 of 321 | 305 of 321 | 270 of 321 |
+   139	| exec change (6 tasks) | 18 of 18 | 16 of 18 | 18 of 18 | 15 of 18 |
+   140	| long list (2 tasks) | 4 of 4 | 4 of 4 | 4 of 4 | 4 of 4 |
+   141	| multi step (2 tasks) | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+   142	| unanswerable (6 tasks) | 7 of 9 | 7 of 9 | 6 of 9 | 8 of 9 |
+   143	<!-- /table -->
+   144	
+   145	Citation precision is partly circular. It asks whether the cited page contains the value, with the same code our agent uses to drop answers before returning them. Ours is high by construction, so it does not show that our sources are better.
+   146	
+   147	Our tables cost about 1.5 times Exa's.
+   148	
+   149	Three Set B gold answers turned out wrong or too narrow after scoring: Starling and bunq had newer funding rounds (B08), and Glean's site gives a San Francisco address where we accepted only Palo Alto (B07). The frozen scores stay the headline. With the corrected answers, scored the same way for both agents ([each answer](results/analysis/setB_corrected.csv)):
+   150	
+   151	<!-- table:set-b-corrected -->
+   152	| | Fields right, frozen | Fields right, corrected | Wrong, frozen | Wrong, corrected |
+   153	|---|---|---|---|---|
+   154	| Exa low | 335 of 371 | 338 of 371 | 31 | 28 |
+   155	| Ours low | 306 of 371 | 307 of 371 | 25 | 24 |
+   156	| Exa medium | 350 of 371 | 353 of 371 | 19 | 16 |
+   157	| Ours medium | 312 of 371 | 312 of 371 | 28 | 28 |
+   158	<!-- /table -->
+   159	
+   160	## Where we win
+   161	
+   162	We weighted Set B toward what we expected to win, and Exa still won it. Within it:
+   163	
+   164	- Cost outside tables: on the other 18 tasks we cost $0.24 against $0.45 at low and $0.86 against $1.80 at medium, with 3 fewer fields of 50 right at each.
+   165	- High effort: both agents get 21 of 23 fields and 4 of 6 tasks fully right, for $1.01 against $3.00. The other 2 fields are reports: Exa's scored 0.78 and 0.57, ours 0.
+   166	- Unanswerable questions at medium: 8 of 9 fields against 6. At low both get 7.
+   167	- Fewer wrong answers at low: 25 against 31, with more left blank.
+   168	- Recent changes in table cells at low: the current CFOs of FIS and FactSet (B02), Monzo's CEO (B08) and Kenvue's new owner (B09), where Exa gave the previous ones.
+   169	
+   170	## Why we lost Set B
+   171	
+   172	Every field we lost at low and medium, from [results/analysis/setB_losses.csv](results/analysis/setB_losses.csv), built by `uv run python -m bench.analysis.lost` on the frozen scores. The searches behind the labels are in [setB_searches.csv](results/analysis/setB_searches.csv). Code labelled 63 of them from the traces; we labelled 61 by hand, each with its evidence.
+   173	
+   174	<!-- table:set-b-causes -->
+   175	| | Cause | Low | Medium | Total | Label | Next change |
+   176	|---|---|---|---|---|---|---|
+   177	| 1 | Our citation check rejected a right answer | 27 | 21 | 48 | harness | Accept category words and ordinals by meaning ("third quarter" = Q3), and check each part of a combined value separately |
+   178	| 2 | Stale latest period or funding round | 15 | 17 | 32 | retrieval 17, harness 12, reading 3 | Search each company's latest release by name and date, and let a newer period replace the batch search's older cells |
+   179	| 3 | The table budget ran out before the row was researched | 6 | 8 | 14 | harness | Fill a column missing in many rows with one more batch search before running rows one by one |
+   180	| 4 | The page we used had another value or less detail than the key | 7 | 5 | 12 | retrieval 7, reading 5 | None planned |
+   181	| 5 | Wrong person, definition or premise | 5 | 4 | 9 | reasoning | None planned |
+   182	| 6 | Our key is wrong or in doubt | 3 | 2 | 5 | key | See corrected keys above and B21 below |
+   183	| 7 | Written report scored 0 | 2 | 2 | 4 | harness | Write reports in a separate step and check their claims one by one |
+   184	| | All lost fields | 65 | 59 | 124 | harness 78, retrieval 24, reasoning 9, reading 8, key 5 | |
+   185	<!-- /table -->
+   186	
+   187	Change 1 is the most valuable. 17 of its 48 values were found by the first batch search, rejected, then never researched again because the budget ran out. Recovering all 48 would give 333 fields at both low and medium, against Exa's 335 and 350. That is a ceiling: the check also kept out 6 wrong values, and a looser check would let some through.
+   188	
+   189	## Linkup's index against Exa's
+   190	
+   191	Our traces show Linkup's results but not Exa's, so this compares answers, not indexes.
+   192	
+   193	Ahead on recent changes in table cells, at low only: Exa named the former CFOs of FIS and FactSet and the former CEO of Monzo, and listed Kenvue as public after its takeover closed on 2026-11-02. We named the current CFOs, CEO and owner. At medium Exa did too. On the 6 single executive-change questions Exa leads, 18 of 18 fields to our 16 at low and 15 at medium.
+   194	
+   195	Behind on "latest quarter" in a wide query: a search for five companies' latest quarters returned Dell's February 2026 release. Searching the November release by title returned it first.
+   196	
+   197	## What Linkup should build next
+   198	
+   199	- A newest-first option for search, so "latest" questions don't need the date or title in the query.
+   200	- A batch search that takes many entities and returns results grouped by entity. Our five-company queries returned unrelated LinkedIn profiles, and only old pages for some companies.
+   201	
+   202	## Known issues
+   203	
+   204	- B08 at medium crossed its table cap: $0.2014 against $0.20.
+   205	- B22 at low: we gave $34.10 as the price Albertsons shareholders received. The merger never closed, so the right answer is not found.
+   206	- 16 of our Set B searches failed, 14 at medium. The model sent `""` with the quote marks as an empty date, and Linkup rejected it.
+   207	- B21 (Vinted's Berlin headcount): both agents answered 305 from a company-data site, at both efforts. Our gold answer says the figure is not published, so both score wrong.
+   208	- The citation precision check can also fail a right answer worded differently, and pass a page that mentions the value in another context. Hand-check it before quoting it.
+   209	- Not done: 30 hand-graded answers. Losses are labelled for Set B at low and medium only. Traces keep the URLs a search returned, not its excerpts, so "the page came back" is judged by URL.
+   210	- The judge is a Claude model grading a Claude-based agent.
+   211	- Not built: web UI, hosted demo.
+results/analysis:
+setB_corrected.csv
+setB_corrected.json
+setB_losses.csv
+setB_searches.csv
+
+results/bench:
+dryrun-2026-12-06
+setA-v1
+setA-v2
+setB-v2
+
+results/bench/dryrun-2026-12-06:
+judgments.jsonl
+runs.jsonl
+scores.jsonl
+summary.json
+summary.md
+
+results/bench/setA-v1:
+NOTES.md
+exa_started.jsonl
+judgments.jsonl
+runs.jsonl
+scores.jsonl
+scores_v2.jsonl
+summary.json
+summary.md
+summary_v2.json
+summary_v2.md
+
+results/bench/setA-v2:
+NOTES.md
+judgments.jsonl
+runs.jsonl
+scores.jsonl
+scores_v2.jsonl
+summary.json
+summary.md
+summary_v2.json
+summary_v2.md
+
+results/bench/setB-v2:
+NOTES.md
+exa_started.jsonl
+judgments.jsonl
+runs.jsonl
+scores.jsonl
+scores_v2.jsonl
+summary.json
+summary.md
+summary_v2.json
+summary_v2.md
+     1	"""Fill the README's result tables from results/bench/*/summary*.json, and its causes table from
+     2	results/analysis/setB_losses.csv (bench.analysis.lost), so no number is typed by hand.
+     3	
+     4	    uv run python -m bench.readme_tables          rewrite the blocks between <!-- table:NAME --> and <!-- /table -->
+     5	    uv run python -m bench.readme_tables --check  exit 1 if the README is out of date
+     6	"""
+     7	from __future__ import annotations
+     8	
+     9	import csv
+    10	import json
+    11	import re
+    12	import sys
+    13	from collections import Counter
+    14	
+    15	from bench.model import RESULTS, ROOT
+    16	
+    17	README = ROOT / "README.md"
+    18	NAMES = {"exa": "Exa", "linkup": "Ours"}
+    19	
+    20	
+    21	def groups(path: str, set_name: str) -> dict[tuple[str, str], dict]:
+    22	    s = json.loads((RESULTS / path).read_text(encoding="utf-8"))
+    23	    return {(g["agent"], g["effort"]): g for g in s["sets"][set_name]}
+    24	
+    25	
+    26	def _usd(v: float, n: int = 3) -> str:
+    27	    return f"${v:.{n}f}"
+    28	
+    29	
+    30	ROWS = {
+    31	    "Tasks": lambda g: str(g["tasks"]),
+    32	    "Fields right": lambda g: f"{g['right']} of {g['fields']}" + (f" (+{g['partial']} partial)" if g["partial"] else ""),
+    33	    "Wrong": lambda g: str(g["wrong"]),
+    34	    "Blank": lambda g: str(g["blank"]),
+    35	    "Tasks fully right": lambda g: f"{g['tasks_right']} of {g['tasks']}",
+    36	    "Accuracy, categories weighted equally": lambda g: f"{g['unweighted_accuracy']:.3f}",
+    37	    "Total cost": lambda g: _usd(g["cost_usd"], 2),
+    38	    "Cost per fully right task": lambda g: _usd(g["cost_per_correct_task"]),
+    39	    "Citation precision": lambda g: f"{g['citation_precision']:.3f}",
+    40	    "Median time": lambda g: f"{g['latency_median_ms'] / 1000:.1f} s",
+    41	    "p90 time": lambda g: f"{g['latency_p90_ms'] / 1000:.1f} s",
+    42	}
+    43	
+    44	
+    45	def table(cols: list[tuple[str, dict]], rows: list[str]) -> str:
+    46	    out = ["| | " + " | ".join(h for h, _ in cols) + " |", "|---" * (len(cols) + 1) + "|"]
+    47	    return "\n".join(out + [f"| {r} | " + " | ".join(ROWS[r](g) for _, g in cols) + " |" for r in rows])
+    48	
+    49	
+    50	def by_effort(gs: dict, rows: list[str]) -> str:
+    51	    return table([(f"{NAMES[a]} {e}", gs[(a, e)]) for e in ("low", "medium", "high") for a in ("exa", "linkup")], rows)
+    52	
+    53	
+    54	def by_category(gs: dict) -> str:
+    55	    cols = [(a, e) for e in ("low", "medium") for a in ("exa", "linkup")]
+    56	    out = ["| Fields right | " + " | ".join(f"{NAMES[a]} {e}" for a, e in cols) + " |", "|---" * (len(cols) + 1) + "|"]
+    57	    for c in gs[cols[0]]["categories"]:
+    58	        cells = [gs[k]["categories"][c] for k in cols]
+    59	        out.append(f"| {c.replace('_', ' ')} ({cells[0]['tasks']} tasks) | " +
+    60	                   " | ".join(f"{x['right']} of {x['fields']}" for x in cells) + " |")
+    61	    return "\n".join(out)
+    62	
+    63	
+    64	# cause in setB_losses.csv -> (what the README calls it, the change it suggests)
+    65	CAUSES = {
+    66	    "check": ("Our citation check rejected a right answer",
+    67	              'Accept category words and ordinals by meaning ("third quarter" = Q3), and check each part of a combined value separately'),
+    68	    "stale": ("Stale latest period or funding round",
+    69	              "Search each company's latest release by name and date, and let a newer period replace the batch search's older cells"),
+    70	    "budget": ("The table budget ran out before the row was researched",
+    71	               "Fill a column missing in many rows with one more batch search before running rows one by one"),
+    72	    "source": ("The page we used had another value or less detail than the key", "None planned"),
+    73	    "meaning": ("Wrong person, definition or premise", "None planned"),
+    74	    "key": ("Our key is wrong or in doubt", "See corrected keys above and B21 below"),
+    75	    "report": ("Written report scored 0", "Write reports in a separate step and check their claims one by one"),
+    76	}
+    77	
+    78	
+    79	def causes() -> str:
+    80	    with open(ROOT / "results" / "analysis" / "setB_losses.csv", encoding="utf-8", newline="") as fh:
+    81	        rows = list(csv.DictReader(fh))
+    82	    out = ["| | Cause | Low | Medium | Total | Label | Next change |", "|---" * 7 + "|"]
+    83	    for i, (c, n) in enumerate(Counter(r["cause"] for r in rows).most_common(), 1):
+    84	        mine = [r for r in rows if r["cause"] == c]
+    85	        effort, label = Counter(r["effort"] for r in mine), Counter(r["label"] for r in mine).most_common()
+    86	        labels = label[0][0] if len(label) == 1 else ", ".join(f"{k} {v}" for k, v in label)
+    87	        out.append(f"| {i} | {CAUSES[c][0]} | {effort['low']} | {effort['medium']} | {n} | {labels} | {CAUSES[c][1]} |")
+    88	    effort, label = Counter(r["effort"] for r in rows), Counter(r["label"] for r in rows).most_common()
+    89	    out.append(f"| | All lost fields | {effort['low']} | {effort['medium']} | {len(rows)} | "
+    90	               + ", ".join(f"{k} {v}" for k, v in label) + " | |")
+    91	    return "\n".join(out)
+    92	
+    93	
+    94	def corrected() -> str:
+    95	    g = json.loads((ROOT / "results" / "analysis" / "setB_corrected.json").read_text(encoding="utf-8"))
+    96	    out = ["| | Fields right, frozen | Fields right, corrected | Wrong, frozen | Wrong, corrected |", "|---" * 5 + "|"]
+    97	    for e in ("low", "medium"):
+    98	        for a in ("exa", "linkup"):
+    99	            f, c = g[f"{a} {e}"]["frozen"], g[f"{a} {e}"]["corrected"]
+   100	            out.append(f"| {NAMES[a]} {e} | {f['right']} of {f['fields']} | {c['right']} of {c['fields']} | {f['wrong']} | {c['wrong']} |")
+   101	    return "\n".join(out)
+   102	
+   103	
+   104	def tables() -> dict[str, str]:
+   105	    a1 = groups("setA-v1/summary.json", "A")
+   106	    like1, like2 = groups("setA-v1/summary_v2.json", "A"), groups("setA-v2/summary_v2.json", "A")   # both with check v2
+   107	    b = groups("setB-v2/summary_v2.json", "B")
+   108	    base = ["Tasks", "Fields right", "Wrong", "Blank", "Tasks fully right", "Total cost", "Cost per fully right task"]
+   109	    return {
+   110	        "set-a": by_effort(a1, base + ["Median time", "p90 time"]),
+   111	        "set-a-post-hoc": table([("Ours low, `v1-frozen` runs", like1[("linkup", "low")]),
+   112	                                 ("Ours low, `v2-frozen` runs", like2[("linkup", "low")])], base[1:]),
+   113	        "set-b": by_effort(b, base + ["Accuracy, categories weighted equally", "Citation precision", "Median time", "p90 time"]),
+   114	        "set-b-categories": by_category(b),
+   115	        "set-b-corrected": corrected(),
+   116	        "set-b-causes": causes(),
+   117	    }
+   118	
+   119	
+   120	def fill(text: str) -> str:
+   121	    for name, body in tables().items():
+   122	        pat = re.compile(rf"(<!-- table:{re.escape(name)} -->\n).*?(<!-- /table -->)", re.S)
+   123	        text, n = pat.subn(lambda m: f"{m[1]}{body}\n{m[2]}", text)
+   124	        if n != 1:
+   125	            raise SystemExit(f"README.md needs exactly one table:{name} block, found {n}")
+   126	    return text
+   127	
+   128	
+   129	def main() -> int:
+   130	    old = README.read_text(encoding="utf-8")
+   131	    new = fill(old)
+   132	    if "--check" in sys.argv:
+   133	        print("up to date" if new == old else "README tables are out of date")
+   134	        return int(new != old)
+   135	    README.write_text(new, encoding="utf-8", newline="\n")
+   136	    return 0
+   137	
+   138	
+   139	if __name__ == "__main__":
+   140	    sys.exit(main())
+   141	"""Every Set B field our agent lost at low and medium, with a cause and a label (decision 15).
+   142	
+   143	    uv run python -m bench.analysis.lost     writes results/analysis/setB_losses.csv; reads the sweep, changes nothing in it
+   144	
+   145	Labels: retrieval (the right page never came back), reading (it came back, the fact was missed), reasoning
+   146	(the fact was read, the answer was wrong), harness (our loop, budget or check got in the way), key (our answer
+   147	key is in doubt). The traces keep the URLs a search returned, not its snippets, so "came back" is judged by URL
+   148	(bench.analysis.urls lists them). corrected_status is the field under the corrected keys (bench.analysis.corrected).
+   149	
+   150	Code labels what the traces settle: values the citation check rejected, cells the budget never reached, reports.
+   151	HAND holds the rest, one line each with the evidence.
+   152	"""
+   153	from __future__ import annotations
+   154	
+   155	import csv
+   156	import json
+   157	import re
+   158	from collections import Counter
+   159	
+   160	from bench.analysis.corrected import CORRECTIONS, is_right
+   161	from bench.model import RESULTS, ROOT, flatten_gold, load_set_b
+   162	from bench.score import rule_score
+   163	
+   164	SWEEP = RESULTS / "setB-v2"
+   165	OUT = ROOT / "results" / "analysis" / "setB_losses.csv"
+   166	COLUMNS = ["effort", "task", "field", "gold", "our_value", "status", "corrected_status", "cause", "label", "labelled_by", "rejected_value",
+   167	           "never_researched", "our_source", "evidence", "exa_value", "exa_status"]
+   168	
+   169	CHECK, STALE, BUDGET, SOURCE, MEANING, KEY, REPORT = ("check", "stale", "budget", "source", "meaning", "key", "report")
+   170	
+   171	# (efforts, task, field or row, cause, label, evidence). A row name covers every lost cell of that row
+   172	# that code did not settle.
+   173	L, M, LM = ("low",), ("medium",), ("low", "medium")
+   174	HAND = [
+   175	    # right values the rule scorer cannot match by itself
+   176	    (L, "B08", "rows[TravelPerk].latest_round", CHECK, "harness", "'Series E, 200000000, 2025-01' is the key's round; the quote has no date"),
+   177	    (L, "B29", "digital_omnibus_status", CHECK, "harness", "the rejected value says adopted and in force, as the key does"),
+   178	    (M, "B10", "rows[Micron Technology].fiscal_quarter", CHECK, "harness", "'FQ4-26' is Q4 fiscal 2026"),
+   179	    # an older period or funding round given as the latest
+   180	    (L, "B07", "rows[Sierra].latest_round", STALE, "harness", "the model then searched 'Sierra Series F $1.75 billion' and the row's search limit refused it"),
+   181	    (M, "B07", "rows[Sierra].latest_round", STALE, "retrieval", "only profiles with the May round were cited"),
+   182	    (L, "B07", "rows[Supabase].latest_round", STALE, "retrieval", "no page on the October raise came back"),
+   183	    (M, "B08", "rows[Monzo].latest_round", STALE, "retrieval", "no page on the May 2024 top-up came back"),
+   184	    (L, "B10", "rows[Dell Technologies]", STALE, "retrieval", "the batch search returned the February 2026 release"),
+   185	    (M, "B10", "rows[Dell Technologies]", STALE, "harness", "the row run found Q3 fiscal 2027; the batch cells from the older release were kept"),
+   186	    (L, "B10", "rows[Intuit]", STALE, "harness", "the model searched for the first-quarter release and the row's search limit refused it"),
+   187	    (M, "B10", "rows[Intuit]", STALE, "harness", "the row run found Q1 fiscal 2027; the batch cell from the older release was kept"),
+   188	    (LM, "B10", "rows[Medtronic]", STALE, "retrieval", "only earlier Medtronic releases came back"),
+   189	    (L, "B10", "rows[Deere & Company]", STALE, "reading", "an article on the fourth-quarter release came back in the batch search"),
+   190	    (L, "B10", "rows[Nike]", STALE, "harness", "the row run found Q1 fiscal 2027; the batch cell from the older release was kept"),
+   191	    (M, "B10", "rows[Walmart]", STALE, "harness", "the row run found Q3 fiscal 2027; the batch cell from the older release was kept"),
+   192	    (M, "B10", "rows[Target]", STALE, "retrieval", "the third-quarter release did not come back"),
+   193	    (M, "B10", "rows[HP Inc.]", STALE, "retrieval", "the fourth-quarter release did not come back"),
+   194	    (L, "B12", "rows[Siemens]", STALE, "harness", "the model searched for the fiscal 2026 results and the row's search limit refused it"),
+   195	    (M, "B12", "rows[Siemens]", STALE, "harness", "the search for the fiscal 2026 results failed: the model passed an invalid to_date"),
+   196	    # the page used gives another value, or less detail than the key
+   197	    (L, "B01", "rows[Walmart].ceo_since", SOURCE, "retrieval", "the page gives the month only"),
+   198	    (M, "B01", "rows[JPMorgan Chase].ceo_since", SOURCE, "retrieval", "MarketScreener says 2005-12-30; the key accepts 2005-12-31 and 2006"),
+   199	    (LM, "B05", "rows[Back Market].date_creation", SOURCE, "reading", "the company's register page came back; the date given is the court registration date"),
+   200	    (L, "B05", "rows[Ankorstore].date_creation", SOURCE, "retrieval", "Pappers gives a date one day off the key's register"),
+   201	    (L, "B05", "rows[Pennylane].date_creation", SOURCE, "retrieval", "societe.com gives another date than the key's register"),
+   202	    (LM, "B06", "rows[Too Good To Go].founded_year", SOURCE, "reading", "its about page says 2016; its history page says 2015"),
+   203	    (L, "B08", "rows[TravelPerk].hq_city", SOURCE, "reading", "a January 2025 page was cited; Wikipedia's page under the new name, Perk, came back"),
+   204	    (L, "B08", "rows[Monzo].latest_round", SOURCE, "retrieval", "answered not found; no page on the May 2024 top-up came back"),
+   205	    (M, "B17", "previous_role", SOURCE, "retrieval", "Infosys's profile page says 'management board'; its 2017 release has the key's title"),
+   206	    (M, "B17", "effective_date", SOURCE, "retrieval", "the profile page gives the month only"),
+   207	    # wrong person, definition or premise
+   208	    (LM, "B03", "rows[Euronext]", MEANING, "reasoning", "took the CEO of Euronext Amsterdam for the group's CEO"),
+   209	    (L, "B08", "rows[Feedzai].hq_city", MEANING, "reasoning", "took a press release dateline for the headquarters"),
+   210	    (L, "B09", "rows[Darktrace].status", MEANING, "reasoning", "'acquired' where the schema defines private-equity ownership as 'private'"),
+   211	    (L, "B22", "price_per_share_usd", MEANING, "reasoning", "gave the announced price of a merger that never closed"),
+   212	    (M, "B02", "rows[Fidelity National Information Services (FIS)].cfo_previous_employer", MEANING, "reasoning", "gave the employer before FIS; she was promoted inside FIS"),
+   213	    (M, "B08", "rows[Satispay].hq_city", MEANING, "reasoning", "gave a country for a city"),
+   214	    (M, "B08", "rows[Satispay].latest_round", MEANING, "reasoning", "found the 2026 capital increase and returned null because its closing was not confirmed"),
+   215	    # our key is in doubt
+   216	    (L, "B07", "rows[Glean].hq_city", KEY, "key", "Glean's website gives a San Francisco address, its 2025 release Palo Alto; the key accepts only Palo Alto"),
+   217	    (L, "B08", "rows[bunq].latest_round", KEY, "key", "answered not found; bunq raised EUR 29M in 2024, newer than the key's 2023 round"),
+   218	    (M, "B08", "rows[Starling Bank].latest_round", KEY, "key", "Starling raised GBP 130.5M in 2022, newer than the key's 2021 round; our check had rejected that answer"),
+   219	    (LM, "B21", "berlin_employees", KEY, "key", "a company-data site gives 305 for Vinted GmbH; the key says no figure is published"),
+   220	]
+   221	
+   222	
+   223	def _jsonl(path) -> list[dict]:
+   224	    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+   225	
+   226	
+   227	def _checks(events: list[dict], path: str, rows: list[dict]) -> tuple[str, list[dict]]:
+   228	    """(citation key, the citation checks of this field, in order)."""
+   229	    m = re.match(r"rows\[(.+)\]\.(\w+)$", path)
+   230	    if not m:
+   231	        return path, [e for e in events if e["kind"] == "verify" and e["field"] == path]
+   232	    i = next(i for i, r in enumerate(rows) if r["company"] == m[1])
+   233	    cell = f"rows[{i}].{m[2]}"
+   234	    return cell, [e for e in events if e["kind"] == "verify"
+   235	                  and (e["field"] == cell or (e["field"] == m[2] and e.get("row_index") == i))]
+   236	
+   237	
+   238	def losses() -> tuple[list[dict], list[tuple]]:
+   239	    """(one dict per lost field, wrong values the check kept out of the answer)."""
+   240	    tasks = {t.id: t for t in load_set_b()}
+   241	    gold = {(t.id, f.path): f for t in tasks.values() for f in flatten_gold(t)}
+   242	    runs = {(r["task_id"], r["effort"]): r for r in _jsonl(SWEEP / "runs.jsonl") if r["agent"] == "linkup"}
+   243	    scores = [s for s in _jsonl(SWEEP / "scores_v2.jsonl") if s["effort"] in LM and s["score"] is not None]
+   244	    exa = {(s["effort"], s["task_id"], s["path"]): s for s in scores if s["agent"] == "exa"}
+   245	    events: dict[str, list[dict]] = {}
+   246	    out, blocked, used = [], [], set()
+   247	    for s in (s for s in scores if s["agent"] == "linkup"):
+   248	        tid, path, run = s["task_id"], s["path"], runs[(s["task_id"], s["effort"])]
+   249	        ev = events.setdefault(run["run_id"], _jsonl(ROOT / "traces" / f"{run['run_id']}.jsonl"))
+   250	        cell, checks = _checks(ev, path, tasks[tid].gold.get("rows") or [])
+   251	        cite = run["citations"].get(cell) or {}
+   252	        never = "table budget used up" in (cite.get("reason") or "")
+   253	        rejected = [c for c in checks if c["status"] not in ("verified", "not_checked")] if s["value"] is None else []
+   254	        right = [c for c in rejected if rule_score(gold[(tid, path)], c["value"])[0] == 1]
+   255	        row = None
+   256	        if s["score"] < 1:
+   257	            hand = [i for i, h in enumerate(HAND) if s["effort"] in h[0] and h[1] == tid
+   258	                    and (path == h[2] or path.startswith(h[2] + "."))]
+   259	            if s["kind"] == "rubric":
+   260	                row = (REPORT, "harness", "code", "the report field held a source title or a sentence or two")
+   261	            elif right:
+   262	                row = (CHECK, "harness", "code", f"the check rejected the right value: {right[-1]['status']}")
+   263	            elif never and not rejected:
+   264	                row = (BUDGET, "harness", "code", "not filled by the batch search, and the budget ended before this row")
+   265	            else:
+   266	                if len(hand) != 1:
+   267	                    raise SystemExit(f"{s['effort']} {tid} {path}: needs exactly one HAND line, found {len(hand)}")
+   268	                used.add((hand[0], s["effort"]))
+   269	                row = (HAND[hand[0]][3], HAND[hand[0]][4], "hand", HAND[hand[0]][5])
+   270	            e, fix = exa[(s["effort"], tid, path)], CORRECTIONS.get((tid, path))
+   271	            last = (right or rejected or checks or [{}])[-1]
+   272	            out.append(dict(zip(COLUMNS, (
+   273	                s["effort"], tid, path, s["gold"], s["value"], s["status"],
+   274	                "right" if fix and is_right(s["value"], fix[0]) else s["status"], *row[:3], last["value"] if rejected else None,
+   275	                never, last.get("url"), row[3], e["value"] if s["kind"] != "rubric" else f"report, score {e['score']:.2f}",
+   276	                e["status"]))))
+   277	        if rejected and not right and s["kind"] != "rubric" and (row is None or row[0] not in (CHECK, KEY)):
+   278	            blocked.append((s["effort"], tid, path, rejected[-1]["value"]))
+   279	    unused = [(HAND[i][1:3], e) for i, h in enumerate(HAND) for e in h[0] if (i, e) not in used]
+   280	    if unused:
+   281	        raise SystemExit(f"HAND lines that match nothing: {unused}")
+   282	    return out, blocked
+   283	
+   284	
+   285	def main() -> None:
+   286	    rows, blocked = losses()
+   287	    OUT.parent.mkdir(parents=True, exist_ok=True)
+   288	    with open(OUT, "w", encoding="utf-8", newline="") as fh:
+   289	        w = csv.DictWriter(fh, COLUMNS, lineterminator="\n")
+   290	        w.writeheader()
+   291	        w.writerows(rows)
+   292	    print(f"{len(rows)} lost fields -> {OUT.relative_to(ROOT).as_posix()}")
+   293	    for cause, n in Counter(r["cause"] for r in rows).most_common():
+   294	        mine = [r for r in rows if r["cause"] == cause]
+   295	        print(f"  {cause:8} {n:3}  {dict(Counter(r['effort'] for r in mine))}  {dict(Counter(r['label'] for r in mine))}")
+   296	    print("labels:", dict(Counter(r["label"] for r in rows)), "| labelled by:", dict(Counter(r["labelled_by"] for r in rows)))
+   297	    print("right values rejected, then never researched again:", sum(r["cause"] == CHECK and r["never_researched"] for r in rows))
+   298	    print(f"wrong values the check kept out: {len(blocked)}")
+   299	    for b in blocked:
+   300	        print("  ", *b)
+   301	
+   302	
+   303	if __name__ == "__main__":
+   304	    main()
+   305	"""Set B scored again with three corrected gold answers, for both agents. The frozen tasks and scores are not changed.
+   306	
+   307	    uv run python -m bench.analysis.corrected     writes results/analysis/setB_corrected.csv and setB_corrected.json
+   308	
+   309	Only these three cells are scored again, by code, with the same rule for both agents. Found after the results were
+   310	seen, so the frozen scores stay the headline. The facts were checked with plain web search on 2026-12-06.
+   311	"""
+   312	from __future__ import annotations
+   313	
+   314	import csv
+   315	import json
+   316	
+   317	from bench.model import RESULTS, ROOT
+   318	from bench.score import _group_metrics, _round_parts, latest_records, norm
+   319	
+   320	SWEEP = RESULTS / "setB-v2"
+   321	OUT = ROOT / "results" / "analysis"
+   322	KEPT = ["tasks", "fields", "right", "partial", "wrong", "blank", "tasks_right", "cost_usd", "cost_per_correct_task"]
+   323	
+   324	# (task, field) -> (corrected key: cities that count, or the round; why; source)
+   325	CORRECTIONS = {
+   326	    ("B07", "rows[Glean].hq_city"): (
+   327	        ["Palo Alto", "San Francisco"],
+   328	        "Glean's website gives 634 2nd Street, San Francisco; its June 2025 release is datelined Palo Alto. Both count.",
+   329	        "https://www.glean.com/"),
+   330	    ("B08", "rows[Starling Bank].latest_round"): (
+   331	        "Internal fundraise, £130.5M, 2022-04",
+   332	        "Newer than the frozen key's March 2021 round.",
+   333	        "https://www.starlingbank.com/news/starling-announces-internal-fundraising/"),
+   334	    ("B08", "rows[bunq].latest_round"): (
+   335	        "Capital injection, €29M, 2024-03",
+   336	        "Newer than the frozen key's July 2023 round. Signed in March 2024, reported in April.",
+   337	        "https://www.eu-startups.com/2024/04/amsterdam-based-neobank-bunq-raises-e29-million-to-expand-in-the-uk-and-the-us/"),
+   338	}
+   339	
+   340	
+   341	def is_right(value, key) -> bool:
+   342	    if value is None:
+   343	        return False
+   344	    if isinstance(key, list):
+   345	        return norm(value).removesuffix(" city") in {norm(k) for k in key}
+   346	    # A round: the same amount, a month either way (decision 25). These raises have no series letter, so labels don't count.
+   347	    (vm, vd, _), (km, kd, _) = _round_parts(value), _round_parts(key)
+   348	    return bool(vm and vd) and vm <= km and all(abs(d - kd[0]) <= 1 for d in vd)
+   349	
+   350	
+   351	def _jsonl(path) -> list[dict]:
+   352	    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+   353	
+   354	
+   355	def rescore() -> tuple[list[dict], dict]:
+   356	    """(one line per re-scored answer, {"exa low": {"frozen": metrics, "corrected": metrics}, ...})."""
+   357	    frozen = [s for s in _jsonl(SWEEP / "scores_v2.jsonl") if s["effort"] in ("low", "medium") and s["method"] != "no_run"]
+   358	    runs = latest_records(_jsonl(SWEEP / "runs.jsonl"))
+   359	    new, lines = [], []
+   360	    for s in frozen:
+   361	        fix = CORRECTIONS.get((s["task_id"], s["path"]))
+   362	        if fix:
+   363	            ok = is_right(s["value"], fix[0])
+   364	            status = "right" if ok else "blank" if s["value"] is None else "wrong"
+   365	            lines.append({"task": s["task_id"], "field": s["path"], "agent": s["agent"], "effort": s["effort"],
+   366	                          "answer": s["value"], "frozen_key": s["gold"],
+   367	                          "corrected_key": " or ".join(fix[0]) if isinstance(fix[0], list) else fix[0],
+   368	                          "frozen_status": s["status"], "corrected_status": status, "why": fix[1], "source": fix[2]})
+   369	            s = {**s, "score": float(ok), "status": status}
+   370	        new.append(s)
+   371	    out = {}
+   372	    for agent in ("exa", "linkup"):
+   373	        for effort in ("low", "medium"):
+   374	            recs = [r for k, r in runs.items() if (k[2], k[3]) == (agent, effort)]
+   375	            pick = lambda rows: {k: v for k, v in _group_metrics(  # noqa: E731
+   376	                [r for r in rows if (r["agent"], r["effort"]) == (agent, effort)], recs).items() if k in KEPT}
+   377	            out[f"{agent} {effort}"] = {"frozen": pick(frozen), "corrected": pick(new)}
+   378	    return lines, out
+   379	
+   380	
+   381	def main() -> None:
+   382	    lines, groups = rescore()
+   383	    OUT.mkdir(parents=True, exist_ok=True)
+   384	    with open(OUT / "setB_corrected.csv", "w", encoding="utf-8", newline="") as fh:
+   385	        w = csv.DictWriter(fh, list(lines[0]), lineterminator="\n")
+   386	        w.writeheader()
+   387	        w.writerows(lines)
+   388	    (OUT / "setB_corrected.json").write_text(json.dumps(groups, indent=2) + "\n", encoding="utf-8", newline="\n")
+   389	    for x in lines:
+   390	        print(f"{x['task']} {x['field']:36} {x['agent']:7} {x['effort']:7} {x['frozen_status']:6} -> {x['corrected_status']:6} {x['answer']}")
+   391	    for name, g in groups.items():
+   392	        a, b = g["frozen"], g["corrected"]
+   393	        print(f"{name:14} right {a['right']} -> {b['right']} of {a['fields']}; wrong {a['wrong']} -> {b['wrong']}; "
+   394	              f"blank {a['blank']} -> {b['blank']}; tasks {a['tasks_right']} -> {b['tasks_right']}")
+   395	
+   396	
+   397	if __name__ == "__main__":
+   398	    main()

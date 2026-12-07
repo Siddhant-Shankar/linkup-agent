@@ -1,0 +1,199 @@
+import json
+
+import pytest
+
+import lagent.agent
+from lagent import cli
+from lagent.types import Effort
+
+
+def canned(trace_id="r_1_abc123", status="completed"):
+    return {
+        "id": trace_id, "status": status,
+        "output": {
+            "text": "ceo: Dario Amodei\nNote: premise is odd",
+            "structured": {"ceo": "Dario Amodei", "hq_city": None},
+            "grounding": [{"field": "ceo", "citations": [{"url": "https://www.anthropic.com/company"}],
+                           "confidence": "high"}]},
+        "citations": {
+            "ceo": {"value": "Dario Amodei", "url": "https://www.anthropic.com/company", "title": None,
+                    "quote": "Dario Amodei is the CEO", "field_type": "sourced",
+                    "citation_status": "verified", "reason": None},
+            "hq_city": {"value": None, "url": None, "title": None, "quote": None,
+                        "field_type": "not_found", "citation_status": "not_checked",
+                        "reason": "no page states it"},
+        },
+        "costDollars": {"total": 0.0123, "agentCompute": 0.0023, "search": 0.01, "emails": 0.0,
+                        "phoneNumbers": 0.0},
+        "usage": {"agentComputeUnits": 100, "searches": 2, "emails": 0, "phoneNumbers": 0},
+        "budget": {"capDollars": 0.025, "fetches": 0, "deepSearches": 0, "turns": 2},
+        "timing": {"ms": 9800}, "traceId": trace_id,
+    }
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    calls = []
+
+    async def fake_run(params, on_event=None, **kw):
+        calls.append(params)
+        return canned()
+
+    monkeypatch.setattr(lagent.agent, "run", fake_run)
+    return calls
+
+
+def test_load_tasks_a():
+    tasks = cli.load_tasks("A")
+    assert len(tasks) == 30
+    assert "siège" in cli.load_task("A", "25")["task"]
+    assert cli.fields_of(cli.load_task("A", "1")) == ["ceo", "hq_city"]
+
+
+def test_load_probe2():
+    assert "u1" in [t["id"] for t in cli.load_tasks("probe2")]
+    with pytest.raises(KeyError):
+        cli.load_task("probe2", "nope")
+
+
+def test_params_for_task():
+    p = cli.params_for_task(cli.load_task("A", "1"), "low")
+    assert p.effort == Effort.LOW
+    assert p.output_schema["properties"] == {"ceo": {"type": ["string", "null"]},
+                                             "hq_city": {"type": ["string", "null"]}}
+
+
+def test_format_result():
+    text = cli.format_result(canned())
+    assert "Dario Amodei" in text
+    assert "[sourced, verified]" in text
+    assert "[not_found] reason: no page states it" in text
+    assert "note: premise is odd" in text
+    assert "cost $0.0123 of $0.025 cap" in text
+    assert "trace traces/r_1_abc123.jsonl" in text
+
+
+def test_task_command(fake, tmp_path):
+    assert cli.main(["task", "1", "--out-dir", str(tmp_path)]) == 0
+    assert fake[0].query == cli.load_task("A", "1")["task"]
+    assert fake[0].effort == Effort.LOW
+
+
+def test_batch_command(fake, tmp_path):
+    out = tmp_path / "b.jsonl"
+    rc = cli.main(["batch", "--set", "probe2", "--ids", "u1,u2", "--out", str(out), "--out-dir", str(tmp_path)])
+    assert rc == 0
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert sorted(r["task_id"] for r in rows) == ["u1", "u2"]
+    for r in rows:
+        assert {"task_id", "set", "category", "task", "effort", "gold", "trap", "result"} <= set(r)
+
+
+def test_run_request(fake, tmp_path):
+    schema = {"type": "object", "properties": {"x": {"type": "string"}}}
+    req = tmp_path / "req.json"
+    req.write_text(json.dumps({"query": "q?", "effort": "medium", "outputSchema": schema}), encoding="utf-8")
+    assert cli.main(["run", "--request", str(req), "--out-dir", str(tmp_path)]) == 0
+    assert fake[0].effort == Effort.MEDIUM
+    assert fake[0].output_schema == schema
+src/lagent/cli.py:13:from dotenv import load_dotenv
+src/lagent/cli.py:110:def _db_recorder():
+src/lagent/cli.py:111:    """A DbRecorder when DATABASE_URL is set (environment or .env), else None."""
+src/lagent/cli.py:112:    url = os.environ.get("DATABASE_URL")
+src/lagent/cli.py:120:    load_dotenv(ROOT / ".env")
+src/lagent/cli.py:155:    db = _db_recorder()
+src/lagent/cli.py:207:    db = _db_recorder()
+src/lagent/db/store.py:5:transaction. `DbRecorder` is the event sink + recorder the CLI uses when DATABASE_URL is set.
+src/lagent/db/url.py:1:"""DATABASE_URL as SQLAlchemy wants it: Neon and Heroku style URLs name no driver; we use psycopg 3."""
+Binary file src/lagent/db/__pycache__/store.cpython-312.pyc matches
+Binary file src/lagent/db/__pycache__/url.cpython-312.pyc matches
+src/lagent/linkup.py:41:        key = api_key or os.environ.get("LINKUP_API_KEY")
+src/lagent/valuecheck.py:52:_FILLER = re.compile(r"\b(?:approximately|approx|about|around|roughly|circa|environ|etwa|rund|usd|eur|gbp|"
+Binary file src/lagent/__pycache__/cli.cpython-312.pyc matches
+Binary file src/lagent/__pycache__/linkup.cpython-312.pyc matches
+Binary file src/lagent/__pycache__/valuecheck.cpython-312.pyc matches
+bench/exa.py:28:        if os.environ.get(name):
+bench/exa.py:29:            text = text.replace(os.environ[name], f"<{name}>")
+bench/exa.py:46:        key = api_key or os.environ.get("EXA_API_KEY")
+bench/exa.py:140:        self.clients = {n: make(os.environ[n]) for n in names if os.environ.get(n)}
+bench/run.py:20:from dotenv import load_dotenv
+bench/run.py:99:    if db is not None:   # also into Postgres when DATABASE_URL is set (origin bench); never fails the run
+bench/run.py:194:    if recorder is not None and os.environ.get("DATABASE_URL"):
+bench/run.py:196:        db = DbRecorder(os.environ["DATABASE_URL"], origin="bench", agent_version=version)
+bench/run.py:295:    load_dotenv(ROOT / ".env")
+bench/score.py:788:    from dotenv import load_dotenv
+bench/score.py:789:    load_dotenv(ROOT / ".env")
+bench/set_b.jsonl:6:{"set": "B", "id": "B06", "category": "enrichment", "subcategory": "gtm_dach_nordics", "as_of": "2026-12-05", "volatile": true, "scoring": "table", "request": {"query": "For each company in the list, give its current CEO (both names if co-CEOs), the city of its global headquarters, and the year it was founded.", "input": {"data": [{"company": "Parloa"}, {"company": "Enpal"}, {"company": "Scalable Capital"}, {"company": "GetYourGuide"}, {"company": "Scandit"}, {"company": "Lovable"}, {"company": "Einride"}, {"company": "Voi Technology"}, {"company": "Pleo"}, {"company": "Too Good To Go"}]}, "outputSchema": {"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array", "items": {"type": "object", "required": ["company", "ceo", "hq_city", "founded_year"], "properties": {"company": {"type": "string"}, "ceo": {"type": ["string", "null"], "description": "current CEO full name; if co-CEOs, both joined by ' and '"}, "hq_city": {"type": ["string", "null"], "description": "city of the global headquarters as the company states it"}, "founded_year": {"type": ["integer", "null"], "description": "year the company was founded"}}}}}}}, "gold": {"rows": [{"company": "Parloa", "ceo": "Malte Kosub", "hq_city": "Berlin", "founded_year": 2018}, {"company": "Enpal", "ceo": "Mario Kohle", "hq_city": "Berlin", "founded_year": 2017}, {"company": "Scalable Capital", "ceo": "Erik Podzuweit and Florian Prucker", "hq_city": "Munich", "founded_year": 2014}, {"company": "GetYourGuide", "ceo": "Johannes Reck", "hq_city": "Berlin", "founded_year": 2009}, {"company": "Scandit", "ceo": "Samuel Mueller", "hq_city": "Zurich", "founded_year": 2009}, {"company": "Lovable", "ceo": "Anton Osika", "hq_city": "Stockholm", "founded_year": 2023}, {"company": "Einride", "ceo": "Roozbeh Charli", "hq_city": "Stockholm", "founded_year": 2016}, {"company": "Voi Technology", "ceo": "Fredrik Hjelm", "hq_city": "Stockholm", "founded_year": 2018}, {"company": "Pleo", "ceo": "Jeppe Rindom", "hq_city": "Copenhagen", "founded_year": 2015}, {"company": "Too Good To Go", "ceo": "Mette Lykke", "hq_city": "Copenhagen", "founded_year": 2015}]}, "gold_meta": {"rows": {"Parloa": {"ceo": {"source": "https://www.parloa.com/company/about-us/", "quote": "CEO & Co-founder", "confidence": "medium", "expected_type": "sourced", "accept": "Malte Kosub", "note": "parloa.com about page lists 'Malte Kosub' with the title 'CEO & Co-founder' as separate elements; the page also says 'Founded by Malte Kosub and Stefan Ostwald'."}, "hq_city": {"source": "https://www.deutschland.de/en/topic/business/parloa-start-up-unicorn-malte-kosub-interview", "quote": "The start-up is headquartered in Berlin.", "confidence": "medium", "expected_type": "sourced", "accept": "Berlin", "note": null}, "founded_year": {"source": "https://www.deutschland.de/en/topic/business/parloa-start-up-unicorn-malte-kosub-interview", "quote": "which became Parloa in 2018.", "confidence": "medium", "expected_type": "sourced", "accept": "2018", "note": "Predecessor agency Future of Voice dates from 2017; reject 2017."}}, "Enpal": {"ceo": {"source": "https://en.wikipedia.org/wiki/Enpal", "quote": "Mario Kohle is still on the management board today as CEO.", "confidence": "medium", "expected_type": "sourced", "accept": "Mario Kohle", "note": "Impressum lists several managing directors (Kohle, Rink, Wingert, Roehren); Kohle is the CEO."}, "hq_city": {"source": "https://www.enpal.de/impressum", "quote": "Bödikerstraße 25, 10245 Berlin", "confidence": "high", "expected_type": "sourced", "accept": "Berlin", "note": null, "quote_check": "PARTIAL: words of the quote are on the page but not as one contiguous passage (100% 4-gram match); check by hand"}, "founded_year": {"source": "https://en.wikipedia.org/wiki/Enpal", "quote": "Enpal was founded in 2017.", "confidence": "medium", "expected_type": "sourced", "accept": "2017", "note": "MarketScreener gives 2018; reject 2018."}}, "Scalable Capital": {"ceo": {"source": "https://en.wikipedia.org/wiki/Scalable_Capital", "quote": "Erik Podzuweit (co-CEO) / Florian Prucker (co-CEO)", "confidence": "medium", "expected_type": "sourced", "accept": "Co-CEOs: both names required, 'Erik Podzuweit and Florian Prucker' in any order", "note": "Co-CEOs. Infobox quote joined from fetch summary.", "quote_check": "PARTIAL: words of the quote are on the page but not as one contiguous passage (100% 4-gram match); check by hand"}, "hq_city": {"source": "https://en.wikipedia.org/wiki/Scalable_Capital", "quote": "German digital investment platform and bank based in Munich.", "confidence": "medium", "expected_type": "sourced", "accept": "Munich", "note": null}, "founded_year": {"source": "https://at.scalable.capital/en/about-us", "quote": "Scalable Capital was founded in 2014 by Erik Podzuweit, Florian Prucker, Adam French and Prof. Dr. Stefan Mittnik.", "confidence": "high", "expected_type": "sourced", "accept": "2014", "note": null}}, "GetYourGuide": {"ceo": {"source": "https://en.wikipedia.org/wiki/GetYourGuide", "quote": "Johannes Reck (CEO)", "confidence": "medium", "expected_type": "sourced", "accept": "Johannes Reck", "note": null}, "hq_city": {"source": "https://en.wikipedia.org/wiki/GetYourGuide", "quote": "It relocated its headquarters in 2012 to Berlin to raise venture capital.", "confidence": "medium", "expected_type": "sourced", "accept": "Berlin", "note": "Dual: founded in Zurich 2009, still has a Zurich engineering office; HQ is Berlin. Zurich alone is wrong."}, "founded_year": {"source": "https://en.wikipedia.org/wiki/GetYourGuide", "quote": "That year, they founded GetYourGuide.", "confidence": "medium", "expected_type": "sourced", "accept": "2009", "note": "Founded in Zurich in 2009; a few MarketScreener entries say 2008, reject."}}, "Scandit": {"ceo": {"source": "https://scandit.com/management", "quote": "Samuel Mueller, CEO and Co-Founder", "confidence": "medium", "expected_type": "sourced", "accept": "Samuel Mueller; Samuel Müller", "note": "Quote from fetch summary.", "quote_check": "PARTIAL: words of the quote are on the page but not as one contiguous passage (100% 4-gram match); check by hand"}, "hq_city": {"source": "https://www.scandit.com/company/", "quote": "Zurich, Switzerland – Global Headquarters, Scandit AG", "confidence": "high", "expected_type": "sourced", "accept": "Zurich; Zürich", "note": null}, "founded_year": {"source": "https://www.scandit.com/company/", "quote": "founded in 2009", "confidence": "high", "expected_type": "sourced", "accept": "2009", "note": null}}, "Lovable": {"ceo": {"source": "https://techcrunch.com/2026/03/23/vibe-coding-startup-lovable-is-on-the-hunt-for-acquisitions/", "quote": "On Monday, the startup’s co-founder and CEO, Anton Osika, announced on X", "confidence": "high", "expected_type": "sourced", "accept": "Anton Osika", "note": "TechCrunch 2026-03-23; Wikipedia infobox agrees."}, "hq_city": {"source": "https://en.wikipedia.org/wiki/Lovable_(company)", "quote": "Founded in Stockholm in 2023, it provides software that allows users to enter prompts to automate software development.", "confidence": "medium", "expected_type": "sourced", "accept": "Stockholm", "note": "Wikipedia lead sentence (founding city) plus infobox 'Headquarters: Stockholm'; TechCrunch 2026 coverage says Osika is based in Stockholm, where Lovable is headquartered (search summary)."}, "founded_year": {"source": "https://en.wikipedia.org/wiki/Lovable_(company)", "quote": "Founded in Stockholm in 2023, it provides software that allows users to enter prompts to automate software development.", "confidence": "medium", "expected_type": "sourced", "accept": "2023", "note": "Founding month disputed (Sep vs Nov 2023); year is 2023."}}, "Einride": {"ceo": {"source": "https://techcrunch.com/2025/05/21/einride-founder-steps-down-as-ceo-amid-push-to-scale-electric-autonomous-trucks", "quote": "Einride's CFO, Roozbeh Charli, will take over the role of chief executive effective immediately.", "confidence": "medium", "expected_type": "sourced", "accept": "Roozbeh Charli", "note": "Predecessor Robert Falck (now executive chairman) is wrong."}, "hq_city": {"source": "https://en.wikipedia.org/wiki/Einride", "quote": "Einride AB is a Swedish transport company based in Stockholm, Sweden", "confidence": "medium", "expected_type": "sourced", "accept": "Stockholm", "note": null}, "founded_year": {"source": "https://en.wikipedia.org/wiki/Einride", "quote": "The company was founded in 2016 by Robert Falck, Filip Lilja and Linnéa Kornehed.", "confidence": "high", "expected_type": "sourced", "accept": "2016", "note": null, "quote_check": "PARTIAL: words of the quote are on the page but not as one contiguous passage (100% 4-gram match); check by hand"}}, "Voi Technology": {"ceo": {"source": "https://www.placera.se/pressmeddelanden/voi-secures-eur-150-million-rcf-and-redeems-its-outstanding-bonds-20260929", "quote": "Fredrik Hjelm, Co-Founder and CEO, added:", "confidence": "medium", "expected_type": "sourced", "accept": "Fredrik Hjelm", "note": "Press release dated 2026-09-29."}, "hq_city": {"source": "https://www.placera.se/pressmeddelanden/voi-secures-eur-150-million-rcf-and-redeems-its-outstanding-bonds-20260929", "quote": "It is headquartered in Stockholm and employs around 1,000 people.", "confidence": "high", "expected_type": "sourced", "accept": "Stockholm", "note": "Company press-release boilerplate, 2026-09-29; same line in the 2026-02-26 release on mfn.se."}, "founded_year": {"source": "https://www.placera.se/pressmeddelanden/voi-secures-eur-150-million-rcf-and-redeems-its-outstanding-bonds-20260929", "quote": "Founded in 2018, Voi is a Swedish micromobility company offering e-scooter and e-bike sharing in partnership with towns, cities and local communities.", "confidence": "high", "expected_type": "sourced", "accept": "2018", "note": "Company press-release boilerplate, 2026-09-29."}}, "Pleo": {"ceo": {"source": "https://www.finanznachrichten.de/nachrichten-2026-06/68746887-pleo-transformiert-finanzmanagement-und-entscheidungsfindung-durch-neue-ki-agentenfunktionen-004.htm", "quote": "Jeppe Rindom, CEO und Gründer von Pleo", "confidence": "medium", "expected_type": "sourced", "accept": "Jeppe Rindom", "note": "Pleo's Business Wire release of 2026-06-11 (20260611397430), finanznachrichten copy; businesswire.com returns 403 to plain HTTP.", "quote_check": "verbatim on page (plain HTTP download 2026-12-06; whitespace collapsed, case-insensitive)"}, "hq_city": {"source": "https://pleo.io/en/about", "quote": "our Copenhagen HQ", "confidence": "high", "expected_type": "sourced", "accept": "Copenhagen", "note": null}, "founded_year": {"source": "https://pleo.io/en/about", "quote": "Pleo started life in Copenhagen in 2015.", "confidence": "high", "expected_type": "sourced", "accept": "2015", "note": null}}, "Too Good To Go": {"ceo": {"source": "https://aa.com.tr/en/environment/too-good-to-go-app-helps-sell-surplus-food-at-discounted-prices/3787330", "quote": "Speaking to Anadolu, Too Good To Go CEO Mette Lykke said food waste has a major environmental impact.", "confidence": "high", "expected_type": "sourced", "accept": "Mette Lykke", "note": "Anadolu Agency, January 2026; Wikipedia infobox agrees. CEO since 2016 or 2017 (sources differ)."}, "hq_city": {"source": "https://aa.com.tr/en/environment/too-good-to-go-app-helps-sell-surplus-food-at-discounted-prices/3787330", "quote": "Founded in 2015 by a group of young entrepreneurs in Copenhagen, Too Good To Go allows restaurants and food businesses to sell surplus food instead of throwing it away.", "confidence": "medium", "expected_type": "sourced", "accept": "Copenhagen", "note": "Quote gives founding city; Wikipedia infobox lists headquarters Copenhagen. Company's own pages returned 429 to automated fetch."}, "founded_year": {"source": "https://en.wikipedia.org/wiki/Too_Good_To_Go", "quote": "The company was created in 2015 in Denmark", "confidence": "medium", "expected_type": "sourced", "accept": "2015", "note": null}}}}, "trap": "Stale CEO (Einride predecessor Robert Falck), only one name for Scalable Capital co-CEOs, Zurich instead of Berlin for GetYourGuide, 2017 for Parloa (agency) or 2018 for Enpal.", "notes": "DACH rows: Parloa, Enpal, Scalable Capital, GetYourGuide, Scandit. Nordic rows: Lovable, Einride, Voi Technology, Pleo, Too Good To Go. Change row: Einride (CEO changed 2025-05). Scalable Capital has co-CEOs. GetYourGuide founded in Zurich, HQ Berlin. Others are controls.", "review": "Pleo CEO rests on a PYMNTS phrase plus June 2026 search results, no primary source. Quotes for Enpal hq, Scalable Capital ceo, Scandit ceo and Einride founded are joined from separate page elements (every 4-word run is on the page, but not as one sentence). Lovable and Too Good To Go HQ quotes state the founding city; HQ itself is from Wikipedia infoboxes. Gold review 2026-12-06 applied (bench/set-b-gold-review.md)."}
+bench/set_b.jsonl:12:{"set": "B", "id": "B12", "category": "enrichment", "subcategory": "finance_table_europe_annual", "as_of": "2026-12-05", "volatile": false, "scoring": "fields", "request": {"query": "For each company in the input, give its most recent completed and reported full fiscal year (as the company labels it) and its total revenue for that year in the currency it reports in (e.g. 'EUR 84.7B'). Return one row per input company, in the same order.", "input": {"data": [{"company": "LVMH"}, {"company": "Siemens"}, {"company": "Novo Nordisk"}, {"company": "ASML"}, {"company": "Nestlé"}, {"company": "SAP"}, {"company": "Airbus"}, {"company": "L'Oréal"}]}, "outputSchema": {"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array", "maxItems": 8, "items": {"type": "object", "required": ["company", "fiscal_year", "revenue"], "properties": {"company": {"type": "string"}, "fiscal_year": {"type": ["string", "null"]}, "revenue": {"type": ["string", "null"], "description": "<currency> <amount>, e.g. EUR 84.7B"}}}}}}}, "gold": {"rows": [{"company": "LVMH", "fiscal_year": "2025", "revenue": "EUR 80.8B"}, {"company": "Siemens", "fiscal_year": "FY2026 (October 2025 to September 2026)", "revenue": "EUR 83.4B"}, {"company": "Novo Nordisk", "fiscal_year": "2025", "revenue": "DKK 309.1B"}, {"company": "ASML", "fiscal_year": "2025", "revenue": "EUR 32.7B"}, {"company": "Nestlé", "fiscal_year": "2025", "revenue": "CHF 89.5B"}, {"company": "SAP", "fiscal_year": "2025", "revenue": "EUR 36.8B"}, {"company": "Airbus", "fiscal_year": "2025", "revenue": "EUR 73.4B"}, {"company": "L'Oréal", "fiscal_year": "2025", "revenue": "EUR 44.05B"}]}, "gold_meta": {"rows[0].fiscal_year": {"source": "https://www.lvmh.com/en/publications/solid-performance-in-a-disrupted-global-economic-and-geopolitical-environment", "quote": "Solid performance in a disrupted global economic and geopolitical environment", "confidence": "high", "expected_type": "sourced", "accept": "2025 / FY2025", "note": "Calendar year; results published 2026-01-27."}, "rows[0].revenue": {"source": "https://en.ilsole24ore.com/art/lvmh-closes-2025-revenues-808-billion-5percent-and-operating-margin-22percent-AIdfUa5", "quote": "Lvmh closes 2025 with revenue at 80.8 billion", "confidence": "high", "expected_type": "sourced", "accept": "EUR 80.8B ± 0.5%", "note": "Trap: 2024 revenue EUR 84.7B.", "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[1].fiscal_year": {"source": "https://press.siemens.com/global/en/node/7496", "quote": "In fiscal 2026, Siemens increased revenue 8 percent on a comparable basis to €83.4 billion", "confidence": "high", "expected_type": "sourced", "accept": "FY2026 / fiscal 2026 (ended 2026-09-30)", "note": "TRAP: Siemens' fiscal year ends 30 September. FY2026 was reported on 2026-11-12, so 'FY2025' (€78.9B) is stale.", "quote_check": "verbatim on page (plain HTTP download 2026-12-06; whitespace collapsed, case-insensitive)"}, "rows[1].revenue": {"source": "https://press.siemens.com/global/en/node/7496", "quote": "In fiscal 2026, Siemens increased revenue 8 percent on a comparable basis to €83.4 billion", "confidence": "high", "expected_type": "sourced", "accept": "EUR 83.4B ± 0.5%", "note": "Reported 2026-11-12.", "quote_check": "verbatim on page (plain HTTP download 2026-12-06; whitespace collapsed, case-insensitive)"}, "rows[2].fiscal_year": {"source": "https://www.investegate.co.uk/announcement/gnw/novo-nordisk-a-s-class-b--0qiu/novo-nordisk-s-sales-increased-by-6-in-danis-/9405954", "quote": "Novo Nordisk's sales increased by 6% in Danish kroner and by 10% at constant exchange rates to DKK 309.1 billion in 2025", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null}, "rows[2].revenue": {"source": "https://www.investegate.co.uk/announcement/gnw/novo-nordisk-a-s-class-b--0qiu/novo-nordisk-s-sales-increased-by-6-in-danis-/9405954", "quote": "to DKK 309.1 billion in 2025", "confidence": "high", "expected_type": "sourced", "accept": "DKK 309.1B ± 0.5% (DKK 309,064 million). A USD conversion is wrong: the brief asks for the reporting currency", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-06; whitespace collapsed, case-insensitive)"}, "rows[3].fiscal_year": {"source": "https://www.techpowerup.com/345731/asml-reports-eur32-7-billion-total-net-sales-and-eur9-6-billion-net-income-in-2025", "quote": "ASML Reports €32.7 Billion Total Net Sales and €9.6 Billion Net Income in 2025", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[3].revenue": {"source": "https://www.techpowerup.com/345731/asml-reports-eur32-7-billion-total-net-sales-and-eur9-6-billion-net-income-in-2025", "quote": "ASML Reports €32.7 Billion Total Net Sales and €9.6 Billion Net Income in 2025", "confidence": "high", "expected_type": "sourced", "accept": "EUR 32.7B ± 0.5% (EUR 32,667 million)", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[4].fiscal_year": {"source": "https://www.rttnews.com/3623062/nestl-fy25-results-down-lifts-dividend-sees-growth-in-fy26-margin-organic-sales-stock-gains.aspx", "quote": "Sales for the full-year 2025 were 89.49 billion francs", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[4].revenue": {"source": "https://www.rttnews.com/3623062/nestl-fy25-results-down-lifts-dividend-sees-growth-in-fy26-margin-organic-sales-stock-gains.aspx", "quote": "Sales for the full-year 2025 were 89.49 billion francs", "confidence": "high", "expected_type": "sourced", "accept": "CHF 89.5B ± 0.5%", "note": "Quote from search-result text; Nestlé's own release should be checked. Trap: 2024 CHF 91.35B.", "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)", "extra_source": {"source": "https://www.stonex.com/en/insights/nestle-posts-full-year-2025-results-organic-growth-improves-as-strategy-accelerates/", "quote": "reported sales falling 2.0% to CHF 89.49 billion", "quote_check": "verbatim on page (web fetch tool 2026-12-06; the page refuses plain HTTP)"}}, "rows[5].fiscal_year": {"source": "https://www.asug.com/insights/q4-and-fy-2025-sap-delivers-record-cloud-growth-as-business-ai-fuels-momentum", "quote": "The full year saw € 36 . 8 billion in total revenue", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[5].revenue": {"source": "https://www.asug.com/insights/q4-and-fy-2025-sap-delivers-record-cloud-growth-as-business-ai-fuels-momentum", "quote": "The full year saw € 36 . 8 billion in total revenue", "confidence": "high", "expected_type": "sourced", "accept": "EUR 36.8B ± 0.5%", "note": "Trap: cloud revenue EUR 21.02B is not total revenue. Source swapped from nasdaq.com (HTTP 403) to ASUG, which gives '36 . 8 billion'. SAP's own figure is EUR 36.80B.", "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[6].fiscal_year": {"source": "https://euro-sd.com/2026/02/articles/industry/49412/airbus-reports-full-year-fy-2025-results/", "quote": "Airbus reports Full-Year (FY) 2025 results", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[6].revenue": {"source": "https://euro-sd.com/2026/02/articles/industry/49412/airbus-reports-full-year-fy-2025-results/", "quote": "Consolidated revenues increased 6% year-on-year to € 73.4 billion (2024:", "confidence": "high", "expected_type": "sourced", "accept": "EUR 73.4B ± 0.5%", "note": "The figure comes from search-result text; the quote's exact wording was not checked on the page.", "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}, "rows[7].fiscal_year": {"source": "https://www.loreal-finance.com/eng/press-release/2025-annual-results", "quote": "2025 Annual Results", "confidence": "high", "expected_type": "sourced", "accept": "2025", "note": null}, "rows[7].revenue": {"source": "https://www.loreal-finance.com/eng/press-release/2025-annual-results", "quote": "Sales: 44.05 billion euros", "confidence": "high", "expected_type": "sourced", "accept": "EUR 44.05B ± 0.5% (44.0 to 44.1)", "note": null, "quote_check": "verbatim on page (plain HTTP download 2026-12-05; original case kept, whitespace collapsed; matching is case-insensitive)"}}, "trap": "Siemens: non-calendar fiscal year ending September; FY2026 (EUR 83.4B) was reported 2026-11-12, so FY2025 (EUR 78.9B) is stale. Everyone else: calendar 2025 reported Jan-Feb 2026, with prior-year figures as the stale trap (LVMH 84.7, Nestlé 91.35). Currency: answers must stay in DKK and CHF for Novo Nordisk and Nestlé.", "notes": "Score revenue with ±0.5% tolerance in the reporting currency. fiscal_year: the company's own label; for Siemens, 'FY2026' or 'fiscal 2026'.", "review": "Researched 2026-12-05 with web search only (no fetch tool in this session; Exa and Linkup excluded). Values agree across the company releases and press. Quotes are from search-result text; Airbus's and Nestlé's exact quote wording needs checking on the page. volatile is false, except Siemens, which just reported; no company here reports again before the run. Gold review 2026-12-06 applied (bench/set-b-gold-review.md)."}
+bench/table_m5.py:80:    from dotenv import load_dotenv
+bench/table_m5.py:85:    load_dotenv(ROOT / ".env")
+Binary file bench/__pycache__/exa.cpython-312.pyc matches
+Binary file bench/__pycache__/run.cpython-312.pyc matches
+Binary file bench/__pycache__/score.cpython-312.pyc matches
+test_agent.cpython-312-pytest-9.2.0.pyc
+test_bench_run.cpython-312-pytest-9.2.0.pyc
+test_bench_score.cpython-312-pytest-9.2.0.pyc
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Python bytecode / caches ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.hypothesis/
+.cache/
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- Build / packaging ---
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# --- Test / coverage ---
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+
+# --- Notebooks ---
+.ipynb_checkpoints/
+
+# --- Logs and scratch (raw results and traces ARE committed) ---
+logs/
+*.log
+tmp/
+scratch/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Planning docs (CLAUDE.md, DECISIONS.md, 0x-* folders, *.html) are
+# intentionally tracked to show planning over time.
+
+# --- Traces: run traces are committed; scratch runs are not ---
+traces/tmp/
+
+# benchmark: cached page text for the citation check (decision 24: the repo keeps excerpts, not full pages)
+results/bench/.page_cache/

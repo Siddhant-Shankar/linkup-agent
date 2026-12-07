@@ -1,0 +1,765 @@
+     1	# Scaling and deploying the Linkup Agent in production
+     2	
+     3	Status: **design notes, 2026-12-06. Not built.** What the take-home ships (once built) is in section 12. The rest is how we would grow the same code into a multi-tenant service. Nothing here has been tested.
+     4	
+     5	Related: [architecture.md](architecture.md) (storage), [diagrams/around-the-agent.md](diagrams/around-the-agent.md), [diagrams/agent-loop.md](diagrams/agent-loop.md), [decision 19](../decisions/19-deployment-plan.md) (deployment), [decision 24](../decisions/24-storage.md) (Postgres rules), [decision 27](../decisions/27-agent-loop.md) (loop, table cap).
+     6	
+     7	## Context
+     8	
+     9	This is part of a take-home for Linkup, a web search API. The task: build a research agent whose only web tools are Linkup's `/search` and `/fetch`, with three effort levels (low, medium, high) that trade cost for depth. Every returned JSON field cites a source URL and quote, and the agent is benchmarked against Exa's Agent on the same tasks. It is plain Python with its own tool-use loop on the Claude API (Haiku, Sonnet or Opus by effort) and a hard dollar cap per run equal to Exa's price for that level. The take-home only asks for a repo a reviewer can run in five minutes. This page sketches the same code as a multi-tenant service.
+    10	
+    11	## 0. The one idea
+    12	
+    13	A research run is **slow (10 s to 5 min), bursty and paid per call to two upstreams** (Linkup and Anthropic). Our CPU is almost idle while a run waits on I/O, so scaling is not about compute. It is about three things:
+    14	
+    15	1. never holding an HTTP request open for a run (queue it),
+    16	2. sharing the upstream rate limits and dollars fairly between tenants (admission control),
+    17	3. not paying twice for the same page or prompt (caches).
+    18	
+    19	The agent core does not change. `run(params, on_event)` takes its budget, clients and recorder from a `RunContext` (decision 27, T5), so a worker builds it the same way the CLI does.
+    20	
+    21	## 1. The picture
+    22	
+    23	```mermaid
+    24	flowchart TB
+    25	    C["Clients<br/>API callers, web UI"]
+    26	    API["API tier: stateless, N replicas<br/>auth, validate, tenant quota<br/>POST /agent/runs: insert queued run, return 202<br/>GET .../events: SSE via LISTEN + replay"]
+    27	    PG[("Postgres behind PgBouncer<br/>runs table is the queue<br/>trace_steps partitioned by month<br/>read replica for dashboards")]
+    28	    W["Worker tier: autoscaled on queue depth<br/>claim with FOR UPDATE SKIP LOCKED<br/>agent.run(params, on_event)<br/>big tables split into 25-row child jobs"]
+    29	    LIM[("Redis: shared semaphore<br/>token buckets per upstream,<br/>model and tenant; fetch locks")]
+    30	    BLOB[("Object store<br/>page text by content hash<br/>old trace partitions")]
+    31	    UP[("Upstreams, paid and rate-limited<br/>Linkup /search /fetch<br/>Anthropic Messages")]
+    32	    OBS["OpenTelemetry<br/>traces, metrics, cost per tenant"]
+    33	
+    34	    C --> API
+    35	    API -->|"insert run, NOTIFY/LISTEN"| PG
+    36	    PG -->|"claim queued run"| W
+    37	    W -->|"trace_steps, field_answers"| PG
+    38	    W -->|"admit(): token + dollars"| LIM
+    39	    W -->|"allowed calls"| UP
+    40	    W <-->|"page cache"| BLOB
+    41	    W -.-> OBS
+    42	    API -.-> OBS
+    43	```
+    44	
+    45	## 2. Stateless API plus a job queue
+    46	
+    47	- **The API never runs an agent.** `POST /agent/runs` checks the key and the tenant's quota, validates the request, inserts a `runs` row with `status = queued`, and returns `202` with the id. This is Exa's Agent API shape (decision 7).
+    48	- **The queue is the `runs` table.** Workers claim work with `SELECT ... WHERE status = 'queued' ORDER BY priority, created_at FOR UPDATE SKIP LOCKED LIMIT 1`, then set `running`, `worker_id` and a `lease_until`. No Redis queue and no Celery. (architecture.md section 6 proposes this.)
+    49	- **Live events cross instances through Postgres.** Each `trace_steps` insert also sends `NOTIFY run_<id>`; any replica can `LISTEN` and stream it. A reconnecting client sends `Last-Event-ID` = the last `seq` it saw, and the API replays missing steps from `trace_steps` first.
+    50	- **Workers scale on queue depth,** not CPU: target "queued runs older than 5 s = 0". A worker mostly waits on HTTP, so one asyncio process runs many runs (start at 20 per worker and measure).
+    51	- **When to move off Postgres-as-queue:** past a few hundred claims a second (a rough guess, not measured), or when we need delayed retries and priorities across regions. Then a broker (SQS, Pub/Sub or Redis Streams) carries run ids and Postgres stays the record.
+    52	
+    53	## 3. Per-tenant budgets and rate limits against Linkup and Anthropic
+    54	
+    55	**What Redis is for here: coordination, not caching.** Workers share the same Linkup and Anthropic keys, so they need one counter they can check and decrement atomically, in one network round trip, before each paid call. That is a distributed semaphore and token bucket: one Lua script per `admit()`. Page text and the fact cache (section 4) live in Postgres and the object store, not Redis. Redis holds three small things:
+    56	
+    57	| Key | Type | Purpose |
+    58	|---|---|---|
+    59	| `rl:{upstream}:{model}` | token bucket | the provider's per-key rate limit, shared by every worker |
+    60	| `rl:tenant:{id}` | token bucket + concurrency count | one tenant's fair share of the above |
+    61	| `lock:fetch:{url_hash}` | lock with a 30 s TTL | only one worker fetches and cleans a given URL at a time; the others wait for its result (section 4) |
+    62	
+    63	If Redis is down, workers fall back to a fixed per-worker limit and log it. This slows us down but does not break the dollar caps, which live in the run ledger and Postgres.
+    64	
+    65	**Dollars** (already in the design). Every run has a ledger with a hard $ cap; `admit()` deducts *before* the call (decision 27, T5), so parallel calls cannot overspend. At scale we add two layers:
+    66	
+    67	| Layer | Limit | Enforced where |
+    68	|---|---|---|
+    69	| run | effort cap ($0.025 / $0.10 / $0.50; tables 2x) | in-process ledger (exists) |
+    70	| tenant | daily and monthly $ budget, max concurrent runs | API at admission + ledger charges a tenant counter |
+    71	| platform | global daily $ kill switch | one query over `runs.total_cost_usd` (exists for the demo) |
+    72	
+    73	**Upstream rate limits** (new). Both Linkup and Anthropic limit each API key. Anthropic limits requests, input tokens and output tokens per minute per model tier, and answers `429` with `retry-after`. Workers backing off alone cause thundering herds. So:
+    74	
+    75	- **One token bucket per upstream key**, plus per-model buckets for Anthropic (Haiku, Sonnet and Opus have separate limits). `admit()` takes a token as well as dollars. No token means the call waits, up to the run's remaining clock.
+    76	- **Fair share per tenant:** a second bucket per tenant, sized as a share of the global one, so one tenant's 500-row table cannot starve everyone's single-question runs. Low and medium runs get priority over table and high-effort jobs.
+    77	- **Bucket sizes are config:** the provider's published limits for our account tier, tuned from the observed `429` rate. We have not load-tested either provider's limits.
+    78	- **Prompt caching lowers token pressure:** the system prompt and tool definitions are cached, and per Anthropic's docs, cached input reads cost a tenth of normal input and on most current models don't count toward the input-token rate limit (check this per model). The trace records cache reads per call.
+    79	
+    80	## 4. Caching, the way crawlers do it
+    81	
+    82	Crawlers solved "don't fetch the same page twice, but don't serve it stale". We copy four of their habits, then add a cache of verified facts.
+    83	
+    84	**Layer 1: raw pages (crawler habits).**
+    85	
+    86	- **Normalise the URL:** lowercase the host, drop tracking parameters (`utm_*`, `gclid`) and fragments, follow the canonical link. Otherwise one page is cached under ten keys.
+    87	- **Dedupe by content hash.** Page text is stored once in the object store under its SHA-256. `pages` keeps one row per (`url`, `content_hash`) (decision 24), so URLs serving the same text share one copy.
+    88	- **Detect near-duplicates** with a SimHash of the cleaned text (the technique Google described for its crawler in 2007). Mirrors, syndicated press releases and pages differing only in a date or ad slot collapse to one entry, and the verifier can point a quote on a near-duplicate at the primary source.
+    89	- **Recrawl by observed change rate, not a fixed TTL.** Each URL keeps its fetch times and hashes. A page unchanged in five fetches (a company register entry) gets a long refresh interval; one that changes every fetch (a newsroom, a stock page) gets a short one. The field's own freshness rule still overrides: a "current" or "latest" field (decision 27, T4) needs a copy fetched in the last 24 h.
+    90	- **Revalidate cheaply when possible.** Crawlers send `If-None-Match` / `If-Modified-Since` and get a `304 Not Modified` almost free. Linkup `/fetch`, our only fetch tool, doesn't expose these headers, so revalidating means a full refetch ($0.001). Linkup could add this; it is a candidate for the README's "what Linkup should build next".
+    91	- **Single-flight fetches.** When ten table rows ask for the same URL at once, the first worker takes `lock:fetch:{url_hash}` in Redis and fetches; the others wait for its result instead of paying ten times (the semaphore role from section 3).
+    92	
+    93	**Layer 2: cleaned text.** Raw HTML-to-text is full of navigation, cookie banners and footers. Code strips boilerplate (a readability-style extractor) and keeps the cleaned text next to the raw text, both keyed by content hash. No model runs here. The verifier checks quotes against the **raw** text, so cleaning can never create a quote that wasn't on the page.
+    94	
+    95	**Layer 3: verified facts (semantic cache).** The expensive part of a run is the model turns that find and extract a fact, not the fetch. So we cache what the agent proved:
+    96	
+    97	- **Entry:** entity (normalised name plus a canonical id where one exists: domain, SIREN, ticker), field description, value, `page_id`, `quote`, `observed_at`. Written only for fields whose `citation_status` is `verified`.
+    98	- **Lookup:** exact match on (entity id, field) first; otherwise nearest neighbour on an embedding of "entity + field description" (pgvector in production; not in the take-home) above a high similarity threshold, so "CEO of Mistral AI" can reuse an answer stored for "Mistral AI chief executive".
+    99	- **A hit is a lead, not an answer.** The agent gets the cached fact as a candidate with its URL and quote. Before it goes in an output, code re-runs the verifier on the stored page version (quote still on the page) and checks the field's freshness rule. A stale hit becomes a fetch of that one URL, much cheaper than searching again.
+   100	- **Payoff:** enrichment tables. The same companies and people recur across tenants and runs; a verified hit turns a per-row mini-run into a lookup plus a code check.
+   101	- **Risk:** a wrong fact that passed verification (the quote is on the page, but the page is wrong) gets reused. Entries expire on the change-rate schedule, and the judge's sampled quality checks (section 7) report how often a cache hit was later judged wrong.
+   102	
+   103	**What we don't cache:**
+   104	
+   105	- Linkup search results: they cost $0.005, and caching them would hide index freshness, which is part of what we measure.
+   106	- Anything during benchmark runs. Cross-run caches are off for `origin = bench`, so the comparison with Exa stays fair. The within-run page store (which exists) stays on.
+   107	
+   108	## 5. Postgres at scale
+   109	
+   110	- **Pooling.** PgBouncer in transaction mode in front, a per-process SQLAlchemy pool of 5 to 10, and step inserts batched per turn. `LISTEN` needs a session connection, so the SSE endpoint uses one dedicated connection per API replica and fans out in memory.
+   111	- **`trace_steps` is the big table** (about 10 to 60 rows per run, more for tables, and `payload` carries search results). Range-partition it by `started_at`, one partition a month, created ahead by a scheduled job. Old partitions are detached and archived to the object store as Parquet; dropping a month is instant. Alembic owns the parent table; the partition job is the one thing that creates tables outside a migration, and the README says so.
+   112	- **`pages` text moves to the object store**, so the table stays small and the hot index (`url`, `content_hash`) fits in memory.
+   113	- **Reads go to a replica:** dashboards, exports and cost views (decision 24 keeps metrics as views). Run status and SSE replay stay on the primary.
+   114	- **Indexes:** `runs (status, priority, created_at) WHERE status = 'queued'` for claiming, `runs (tenant_id, created_at)` for quotas, `trace_steps (run_id, seq)` (already unique).
+   115	- **Schema change:** `runs` needs `tenant_id`, `priority`, `worker_id`, `lease_until`, `attempt`. One Alembic migration under the decision 24 rules; not done for the take-home, which has one tenant.
+   116	
+   117	## 6. Table fan-out concurrency
+   118	
+   119	- **Today (decision 27, T5):** batch stage of 5 rows per search plus one Haiku extraction, then a gap stage of per-row mini-runs, all sharing one table ledger, under an asyncio semaphore (5) in one process.
+   120	- **At scale:** a table over about 50 rows is split into **child jobs of 25 rows** in the same queue. Each child ledger is charged to the parent's table cap through an atomic `UPDATE ... SET spent = spent + x WHERE spent + x <= cap` on the parent row. The batch and gap logic does not change; only where the chunks run.
+   121	- **Bounded by the tenant bucket,** not the semaphore: a big table runs as fast as its tenant's share allows.
+   122	- **Partial results are normal.** Each child writes its `field_answers` as it finishes, so the client can stream rows, and a failed child leaves its cells null with a reason instead of failing the table.
+   123	
+   124	## 7. Observability and cost tracking
+   125	
+   126	- **The trace is already the cost ledger:** every call is a `trace_steps` row with `cost_usd`, tokens, `model_id` and duration (CLAUDE.md section 5: no untraced calls). Production adds `tenant_id` and exports the same events as OpenTelemetry spans (run → turn → tool call) to Grafana Tempo, Honeycomb or similar.
+   127	- **Metrics to alert on:** queue wait p95; run wall time p50/p90 by effort; cost per run vs its cap (regularly hitting it means under-budgeted or looping); `429` rate per upstream and model; cache hit rate; share of fields returned `unverified`; `budget_exceeded` and `timed_out` rates.
+   128	- **Cost reconciliation:** our ledger prices calls from a price table. Once a day, compare its total against Linkup's and Anthropic's usage reports and alert on drift over 2%. Prices live in config with a date.
+   129	- **Quality in production:** sample a small share of runs through the benchmark's verifier and blind judge, so "citation precision" is a live metric.
+   130	
+   131	## 8. Failures and retries
+   132	
+   133	| Failure | What happens |
+   134	|---|---|
+   135	| Upstream `429` or `5xx` | Retry with exponential backoff and jitter, honouring `retry-after`, at most 3 tries, inside the run's clock. Each retry is a trace step and any cost is charged. |
+   136	| Upstream down for minutes | Circuit breaker per upstream: new runs stay queued; running ones submit what they have (decision 27, T8 reserve). |
+   137	| Fetch returns empty | Already handled: one retry with `renderJs` (harness design), then the field can go null. |
+   138	| Worker dies mid-run | Its lease expires; a sweeper sets the run back to `queued` with `attempt + 1`, or `failed` after 2 attempts. A run restarts from scratch (simpler than resuming a model conversation); dollars already spent stay on the run, so the cap holds across attempts. |
+   139	| Client disconnects | The run continues; the client polls or reconnects to SSE with `Last-Event-ID`. |
+   140	| Cancel | `POST /cancel` sets a flag the ledger checks in `admit()`; the next call is refused and the run ends `cancelled` with partial results. |
+   141	| Duplicate submit | `Idempotency-Key` header, unique per tenant, returns the existing run. |
+   142	
+   143	## 9. Deploying it on Kubernetes
+   144	
+   145	Stateful pieces stay managed outside the cluster, so it runs only stateless containers that can be killed and rescheduled.
+   146	
+   147	```mermaid
+   148	flowchart TB
+   149	    U["Users and API callers"] --> ING["Ingress + TLS<br/>long read timeout for SSE"]
+   150	
+   151	    subgraph K8S["Kubernetes cluster"]
+   152	        API["Deployment: api<br/>FastAPI, 2+ replicas<br/>HPA on CPU or requests"]
+   153	        WRK["Deployment: worker<br/>about 20 runs per pod<br/>KEDA: scale on queued runs"]
+   154	        JOBS["Job: alembic upgrade<br/>CronJobs: partitions,<br/>lease sweeper, cost check"]
+   155	        BOUNCE["PgBouncer"]
+   156	    end
+   157	
+   158	    subgraph MANAGED["Managed services"]
+   159	        PG[("Postgres<br/>primary + replica")]
+   160	        REDIS[("Redis<br/>rate limits, fetch locks")]
+   161	        OBJ[("Object store<br/>page text")]
+   162	    end
+   163	
+   164	    UP[("Linkup and<br/>Anthropic APIs")]
+   165	
+   166	    ING --> API
+   167	    API --> BOUNCE
+   168	    WRK --> BOUNCE
+   169	    JOBS --> BOUNCE
+   170	    BOUNCE --> PG
+   171	    WRK --> REDIS
+   172	    WRK --> OBJ
+   173	    WRK --> UP
+   174	```
+   175	
+   176	Not drawn: Secrets (synced from the cloud secret manager by External Secrets into every pod, so no keys in manifests or images) and an OpenTelemetry Collector that every pod sends traces to.
+   177	
+   178	- **Two Deployments, one image.** `api` and `worker` differ only in command, so they ship the same agent version.
+   179	- **Autoscaling.** The API scales on CPU or request rate (a normal HPA). Workers scale on queued runs through KEDA's Postgres scaler, because their CPU stays low while runs wait on Linkup and Claude.
+   180	- **Graceful shutdown.** `terminationGracePeriodSeconds` is about 330 s, just over the 300 s high-effort clock. On `SIGTERM` workers stop claiming runs and finish the ones they hold. A run still going when the pod dies is picked up by the lease sweeper (section 8).
+   181	- **Migrations run as a Job** before each rollout (a Helm pre-upgrade hook or an Argo CD sync wave). Each migration keeps old code working, so old and new pods can run side by side.
+   182	- **Spend safety:** `maxReplicaCount` on the worker scaler and a `ResourceQuota` cap the cloud bill. The real limit is the dollar ledger plus the tenant and global caps (section 3), since more pods just means more paid calls.
+   183	- **Not built.** A README section only; the hosted demo runs on Cloud Run with one instance (decision 19).
+   184	
+   185	## 10. Alternative: serverless workers (Lambda, Cloud Run jobs)
+   186	
+   187	We rejected Lambda for the **demo API** (decision 19) because the demo starts a run in the background after returning `202`, and Lambda freezes the process once the response is sent. That objection goes away if runs come off a queue: one invocation per run, or per 25-row chunk for a table (section 6), each well inside Lambda's 15-minute limit.
+   188	
+   189	```mermaid
+   190	flowchart LR
+   191	    API["API Gateway + Lambda<br/>validate, insert run,<br/>return 202"] -->|"insert run"| PG[("Postgres<br/>via RDS Proxy")]
+   192	    API -->|"run id"| Q[["SQS queue"]]
+   193	    Q -->|"1 message = 1 run<br/>or one 25-row chunk"| L["Lambda worker<br/>agent.run(...)<br/>timeout 330 s"]
+   194	    L -->|"admit()"| DDB[("DynamoDB counters<br/>or Redis in the VPC")]
+   195	    L --> UP[("Linkup, Anthropic")]
+   196	    L -->|"trace_steps"| PG
+   197	    Q -->|"after 2 failures"| DLQ[["Dead-letter queue"]]
+   198	```
+   199	
+   200	| | Containers (sections 2 and 9) | Lambda workers |
+   201	|---|---|---|
+   202	| Scaling | KEDA on queue depth, takes tens of seconds | per message, almost instant, scales to zero |
+   203	| Idle cost | at least one pod always on | none |
+   204	| Paying for waiting | one pod holds about 20 runs while they wait on I/O | each run is billed for its whole wall time, mostly waiting. At 512 MB a 60 s run is about $0.0005 of compute, small next to a $0.025 to $0.50 run cap |
+   205	| Time limit | none | 15 minutes, enough for a 300 s high run. Large tables need child jobs (section 6), planned anyway |
+   206	| Postgres connections | a small pool per pod behind PgBouncer | one connection per concurrent invocation, so RDS Proxy is required, or bursts exhaust Postgres |
+   207	| Shared limiter | Redis | DynamoDB conditional updates as counters (no VPC needed), or ElastiCache Redis inside a VPC |
+   208	| Live events | `LISTEN/NOTIFY` on a pod | no `LISTEN` connection, so the API polls `trace_steps` or uses a push service |
+   209	| Retries | lease sweeper | SQS visibility timeout and a dead-letter queue |
+   210	
+   211	**Our pick:** containers while load is steady. Lambda fits spiky, low-volume use (a demo, a nightly batch of tables), since nothing runs between bursts. Only the claim step (`SKIP LOCKED` or an SQS message) and the limiter backend differ.
+   212	
+   213	## 11. Rough numbers
+   214	
+   215	Order of magnitude only, from probe costs, not a load test. At 100,000 runs a day, mostly low and medium: about $1,500 to $5,000 a day in upstream spend, depending on the mix (our probe's low runs cost about $0.012; medium runs are capped at $0.10), roughly 1.2 runs a second on average, maybe 10 at peak, with 30 to 60 s average runs, so 300 to 600 runs in flight. That is 15 to 30 workers at 20 runs each and a single Postgres primary with a replica. Upstream rate limits and the bill hit long before our machines do, which is why sections 3 and 4 matter most.
+   216	
+   217	## 12. What we actually ship vs what is described only
+   218	
+   219	| Piece | Take-home (planned in BUILD.md, not finished yet) | Described here only |
+   220	|---|---|---|
+   221	| Agent core, `run(params, on_event)` | yes | |
+   222	| Per-run $ ledger, caps, reserve, admit-before-call | yes | |
+   223	| Table batching + gap stage, table cap | yes, in one process | child jobs across workers |
+   224	| Page cache | within a run | crawler-style page cache across runs, cleaned text, verified-fact cache with embeddings |
+   225	| Storage | Postgres + Alembic, or JSONL with no `DATABASE_URL` | partitioned `trace_steps`, replica, PgBouncer |
+   226	| API | FastAPI `/agent/runs`, SSE, cancel (if time allows, decision 19) | multi-replica, `NOTIFY` fan-out, idempotency keys |
+   227	| Execution | in-process background task, 2 concurrent runs | `runs` as queue, autoscaled workers, leases |
+   228	| Limits | bearer key, $1 clamp, daily kill switch | per-tenant quotas, Redis token buckets per upstream and model |
+   229	| Hosting | Cloud Run, `max-instances=1` (decision 19) | Kubernetes (section 9) or Lambda workers off SQS (section 10) |
+   230	| Observability | JSONL/Postgres trace, cost per run | OpenTelemetry, dashboards, cost reconciliation |
+   231	| Retries | Linkup client: timeouts, 2 retries on 5xx and 429; Anthropic SDK's own retries | shared token buckets, circuit breakers, lease sweeper |
+   232	
+   233	The rule from CLAUDE.md section 4 stands: none of the right-hand column is built before the benchmark and README are done.
+   234	
+   235	## 13. Open questions: where I'm not sure
+   236	
+   237	- **Postgres as the queue.** `SKIP LOCKED` is simple and keeps one source of truth, but I haven't measured where it stops being enough. "A few hundred claims a second" is a guess.
+   238	- **Upstream limits.** I couldn't read Linkup's rate-limit page from the environment I wrote this in, and I haven't load-tested either provider. Bucket sizes are placeholders until someone does.
+   239	- **Is the semantic fact cache worth it?** It saves the most on enrichment tables, but it adds embeddings, a similarity threshold to tune and a risk of reusing a wrong fact. A plain exact-match cache on (entity id, field) might deliver most of the gain. I'd measure the exact-match hit rate before building the embedding lookup.
+   240	- **Near-duplicate threshold.** SimHash distance has to be tuned. Too loose and two filings that differ only in a number get merged, which is exactly the wrong thing for citations.
+   241	- **Lambda vs containers break-even.** The compute numbers say Lambda is cheap per run. The real costs are RDS Proxy, losing `LISTEN/NOTIFY` for live events, and cold starts. I haven't priced RDS Proxy at our volume.
+   242	- **Restart vs resume after a crash.** Restarting a run from scratch is simple, but a half-done high-effort run can lose up to $0.50 of work. Resuming would mean saving the model conversation at every turn.
+   243	- **Cost estimates in section 11** come from probe runs on 30 short tasks, not from a real traffic mix.
+   244	
+   245	## 14. What to review
+   246	
+   247	If you're reviewing this, these are the places where a second opinion helps most:
+   248	
+   249	1. **Sections 2 and 8: the queue and failure model.** Is Postgres `SKIP LOCKED` with leases and a sweeper sound, or would you go straight to SQS or Pub/Sub? Any gaps in the failure table?
+   250	2. **Section 3: shared rate limiting.** Is a Redis token bucket per upstream key, per model and per tenant the right way to share one provider key across many workers? Should a run wait for a token or fail fast?
+   251	3. **Section 4: caching.** Do the crawler habits (canonical URLs, content hash, SimHash, recrawl by change rate) fit a service that never crawls and only fetches on demand? Is the verified-fact cache a good idea or too clever?
+   252	4. **Section 5: Postgres.** Monthly partitions of `trace_steps`, PgBouncer in transaction mode next to `LISTEN/NOTIFY`, and when a read replica is really needed.
+   253	5. **Sections 9 and 10: Kubernetes vs Lambda.** Is KEDA on a Postgres query a sensible scaling signal? For a spiky workload that waits on paid APIs, would you pick Lambda and SQS?
+   254	6. **Section 12: scope.** Is anything on the "described only" side something you'd expect to see built in a take-home?
+     1	"""Ledger: one run's dollars, counts and clock. Every Linkup and Claude call goes through it.
+     2	
+     3	- admit_linkup() runs before each Linkup call. It refuses past a count cap, past the clock, or when
+     4	  the call would eat into the reserve kept for the final submit turn (decision 27, T8). On admit it
+     5	  counts the call and deducts its exact price up front, so parallel calls can't overspend.
+     6	- admit_llm() runs before each Claude call with an estimate; charge_llm() records the real cost.
+     7	- must_stop() says the next main-model turn must be the last one (only submit_answer allowed).
+     8	"""
+     9	from __future__ import annotations
+    10	
+    11	import time
+    12	from collections.abc import Callable
+    13	from decimal import Decimal
+    14	
+    15	from .config import Tier, linkup_cost
+    16	from .trace import Tracer
+    17	
+    18	D = Decimal
+    19	
+    20	
+    21	class Ledger:
+    22	    def __init__(self, tier: Tier, cap: Decimal | None = None, tracer: Tracer | None = None,
+    23	                 clock: Callable[[], float] = time.monotonic):
+    24	        self.tier = tier
+    25	        self.cap = D(cap) if cap is not None else tier.cap_usd
+    26	        self.tracer = tracer
+    27	        self.clock = clock
+    28	        self.t0 = clock()
+    29	        self.llm_usd = D(0)
+    30	        self.linkup_usd = D(0)
+    31	        self.searches = 0
+    32	        self.deep = 0
+    33	        self.fetches = 0
+    34	        self.turns = 0                 # main-model turns started
+    35	        self.reserve = tier.reserve_usd
+    36	        self.refusals: list[str] = []
+    37	        self.held = D(0)               # estimates of Claude calls admitted but not yet charged
+    38	
+    39	    # ---- state ----
+    40	    @property
+    41	    def spent(self) -> Decimal:
+    42	        return self.llm_usd + self.linkup_usd
+    43	
+    44	    def elapsed(self) -> float:
+    45	        return self.clock() - self.t0
+    46	
+    47	    def committed(self) -> Decimal:
+    48	        """Money spent plus estimates held for Claude calls in flight."""
+    49	        return self.spent + self.held
+    50	
+    51	    def usd_left(self) -> Decimal:
+    52	        return self.cap - self.committed()
+    53	
+    54	    def _time_up(self) -> bool:
+    55	        return self.elapsed() >= 0.85 * self.tier.time_s
+    56	
+    57	    def left(self) -> dict:
+    58	        t = self.tier
+    59	        return {
+    60	            "usd": max(D(0), self.usd_left()).quantize(D("0.0001")),
+    61	            "searches": max(0, t.max_searches - self.searches),
+    62	            "deep_searches": max(0, t.max_deep - self.deep),
+    63	            "fetches": max(0, t.max_fetches - self.fetches),
+    64	            "turns": max(0, t.max_turns - self.turns),
+    65	            "seconds": max(0, int(t.time_s - self.elapsed())),
+    66	        }
+    67	
+    68	    def near_limit(self) -> bool:
+    69	        """80% of any cap used (decision 27: the WRAP_UP nudge)."""
+    70	        t = self.tier
+    71	        return (self.committed() >= D("0.8") * self.cap
+    72	                or self.searches >= 0.8 * t.max_searches
+    73	                or self.fetches >= 0.8 * t.max_fetches
+    74	                or self.turns >= 0.8 * t.max_turns
+    75	                or self.elapsed() >= 0.8 * t.time_s)
+    76	
+    77	    def must_stop(self) -> bool:
+    78	        """The next main turn is the last: turn cap, 85% of the clock, or $ too low for another normal turn.
+    79	
+    80	        A normal turn is admitted only if it leaves the reserve untouched (admit_llm), so it needs about
+    81	        2x the reserve. Below that, the next turn must be the final submit turn, which may spend the reserve.
+    82	        """
+    83	        return (self.turns >= self.tier.max_turns - 1
+    84	                or self._time_up()
+    85	                or self.usd_left() < 2 * self.reserve)
+    86	
+    87	    def _refuse(self, call: str, reason: str) -> str:
+    88	        self.refusals.append(reason)
+    89	        if self.tracer:
+    90	            self.tracer.emit("budget", call=call, cap_hit=reason, spent_usd=self.spent, left=self.left())
+    91	        return reason
+    92	
+    93	    # ---- Linkup ----
+    94	    def admit_linkup(self, kind: str, depth: str = "standard", render_js: bool = False) -> str | None:
+    95	        """None if admitted (count and price deducted now); otherwise the refusal reason."""
+    96	        t = self.tier
+    97	        price = linkup_cost(kind, depth, render_js)
+    98	        if self._time_up():
+    99	            return self._refuse(kind, "time")
+   100	        if kind == "search":
+   101	            if self.searches >= t.max_searches:
+   102	                return self._refuse(kind, "search_count")
+   103	            if depth == "deep" and self.deep >= t.max_deep:
+   104	                return self._refuse(kind, "deep_count")
+   105	        elif self.fetches >= t.max_fetches:
+   106	            return self._refuse(kind, "fetch_count")
+   107	        if self.committed() + price > self.cap - self.reserve:
+   108	            return self._refuse(kind, "usd")
+   109	        self._apply_linkup(kind, depth, price, 1)
+   110	        return None
+   111	
+   112	    def refund_linkup(self, kind: str, depth: str = "standard", render_js: bool = False) -> None:
+   113	        """A failed call is not billed; give back its count and price."""
+   114	        self._apply_linkup(kind, depth, linkup_cost(kind, depth, render_js), -1)
+   115	
+   116	    def _apply_linkup(self, kind: str, depth: str, price: Decimal, sign: int) -> None:
+   117	        """Add (sign=1) or remove (sign=-1) one Linkup call's count and price."""
+   118	        self.linkup_usd += sign * price
+   119	        if kind == "search":
+   120	            self.searches += sign
+   121	            self.deep += sign * (depth == "deep")
+   122	        else:
+   123	            self.fetches += sign
+   124	
+   125	    def _add_llm_usd(self, cost: Decimal) -> None:
+   126	        self.llm_usd += cost
+   127	
+   128	    # ---- Claude ----
+   129	    def admit_llm(self, estimate: Decimal, final: bool = False) -> bool:
+   130	        """A non-final call must leave the reserve untouched; the final turn may spend it."""
+   131	        limit = self.cap if final else self.cap - self.reserve
+   132	        ok = self.committed() + estimate <= limit
+   133	        if not ok:
+   134	            self._refuse("llm", "usd")
+   135	        else:
+   136	            self.held += estimate
+   137	        return ok
+   138	
+   139	    def charge_llm(self, cost: Decimal, main: bool = False, next_estimate: Decimal | None = None,
+   140	                   held: Decimal = D(0)) -> None:
+   141	        """T8: keep about 1.5x the next main turn's likely cost back for the final submit turn.
+   142	
+   143	        next_estimate (from llm.turn) prices the next turn with the prefix read from cache; without it,
+   144	        the last turn's own cost is used, which overstates it when that turn wrote the cache.
+   145	        """
+   146	        self.held -= held
+   147	        self._add_llm_usd(cost)
+   148	        if main:
+   149	            basis = next_estimate if next_estimate is not None else cost
+   150	            self.reserve = max(self.tier.reserve_usd, (D("1.5") * basis).quantize(D("0.000001")))
+   151	
+   152	    def release_llm(self, held: Decimal) -> None:
+   153	        """The Claude call failed; nothing was billed. Give back its held estimate."""
+   154	        self.held -= held
+   155	
+   156	    # ---- table rows ----
+   157	    def child(self, tier: Tier, tracer: Tracer | None = None) -> Ledger:
+   158	        """A row ledger: own count caps and clock, dollars shared with (charged to) this ledger."""
+   159	        return ChildLedger(self, tier, tracer)
+   160	
+   161	
+   162	class ChildLedger(Ledger):
+   163	    """One table row. Counts, clock and reserve are its own; the dollar cap and money are the parent's."""
+   164	
+   165	    def __init__(self, parent: Ledger, tier: Tier, tracer: Tracer | None = None):
+   166	        self.parent = parent
+   167	        self.tier = tier
+   168	        self.tracer = tracer if tracer is not None else parent.tracer
+   169	        self.clock = parent.clock
+   170	        self.t0 = self.clock()
+   171	        self.llm_usd = D(0)            # this row's own totals
+   172	        self.linkup_usd = D(0)
+   173	        self.searches = 0
+   174	        self.deep = 0
+   175	        self.fetches = 0
+   176	        self.turns = 0
+   177	        self.reserve = tier.reserve_usd
+   178	        self.refusals: list[str] = []
+   179	
+   180	    @property
+   181	    def cap(self) -> Decimal:
+   182	        return self.parent.cap
+   183	
+   184	    @property
+   185	    def spent(self) -> Decimal:
+   186	        return self.parent.spent
+   187	
+   188	    @property
+   189	    def held(self) -> Decimal:
+   190	        return self.parent.held
+   191	
+   192	    @held.setter
+   193	    def held(self, value: Decimal) -> None:
+   194	        self.parent.held = value
+   195	
+   196	    @property
+   197	    def own_spent(self) -> Decimal:
+   198	        return self.llm_usd + self.linkup_usd
+   199	
+   200	    def _time_up(self) -> bool:
+   201	        return super()._time_up() or self.parent._time_up()
+   202	
+   203	    def _apply_linkup(self, kind: str, depth: str, price: Decimal, sign: int) -> None:
+   204	        super()._apply_linkup(kind, depth, price, sign)
+   205	        self.parent._apply_linkup(kind, depth, price, sign)
+   206	
+   207	    def _add_llm_usd(self, cost: Decimal) -> None:
+   208	        super()._add_llm_usd(cost)
+   209	        self.parent._add_llm_usd(cost)
+   210	"""Enrichment tables (input.data): batch first, then fill the gaps (decision 27, T5; milestone 5).
+   211	
+   212	1. Batch stage: rows in chunks of 5. One wide Linkup search per chunk, then one Haiku call that
+   213	   fills every cell it can quote from those results (prompt below). Every cell goes through the
+   214	   plain-code verifier; only verified cells stand.
+   215	2. Gap stage: rows with empty or failed cells, most gaps first, each get a small run of the normal
+   216	   agent loop on the tier's own model, under a child ledger, until the table budget is used.
+   217	3. Cells still empty are null with a reason.
+   218	
+   219	One table ledger (cap = 2x Exa's price), one page store and one tracer for the whole table.
+   220	"""
+   221	from __future__ import annotations
+   222	
+   223	import asyncio
+   224	import dataclasses
+   225	import json
+   226	import re
+   227	from datetime import date
+   228	from decimal import Decimal
+   229	
+   230	from . import config, tools
+   231	from .context import LoopState, RunContext
+   232	from .llm import LLM, BudgetRefused
+   233	from .types import (CitationStatus, Effort, FieldAnswer, FieldType, Hit, RunParams, Submission, TableSpec,
+   234	                    table_spec)
+   235	from .verify import verify_field
+   236	
+   237	# ---------------------------------------------------------------- batch extraction prompt (Opus)
+   238	
+   239	BATCH_SYSTEM = """You fill cells of a research table from web search results. You use only the search \
+   240	results you are given, never your own knowledge, and you copy evidence character for character. \
+   241	You answer with JSON only."""
+   242	
+   243	_BATCH_RULES = """Fill a cell only when one of the search results above states that value for that row's entity.
+   244	For every cell you fill, give:
+   245	- "row": the row id (R1, R2, ...), "field": the column name,
+   246	- "value": the plain value in the format the request asks for. Dates as YYYY-MM-DD, or YYYY-MM or YYYY \
+   247	when the result gives no more. Integer and number columns as plain digits. Names as the result writes them; \
+   248	two people sharing a role as "A and B".
+   249	- "url": the URL of the result that states it,
+   250	- "quote": one or two sentences copied exactly from that result's text, character for character, that \
+   251	contain the value. Never paraphrase, shorten inside, or join two passages. Never quote only the value.
+   252	
+   253	Rules:
+   254	- Leave a cell out rather than guess. Cells you leave out are researched separately afterwards, so a \
+   255	missing cell costs little and a wrong one costs a lot.
+   256	- Never fill a cell from memory, from a result about a different entity (a similarly named company, a \
+   257	subsidiary, a parent), or from a result that only implies the value.
+   258	- A result may fill cells for several rows, and several cells of one row.
+   259	- For a current or latest value (a person in a role, a latest round, a most recent figure), use the newest \
+   260	dated result. Leave the cell out when results disagree and none is clearly newest, or when the change is \
+   261	announced but not yet in effect on today's date.
+   262	- Answer exactly what the column asks: a headquarters city is not a founding city, a founding year is not \
+   263	an incorporation of a later entity.
+   264	
+   265	Answer with JSON only, in this shape, listing only the cells you fill:
+   266	{"cells": [{"row": "R1", "field": "<column>", "value": "...", "url": "...", "quote": "..."}]}"""
+   267	
+   268	
+   269	def _column_lines(spec: TableSpec) -> str:
+   270	    props = spec.item_schema.get("properties") or {}
+   271	    lines = []
+   272	    for c in spec.answer_columns:
+   273	        p = props.get(c) or {}
+   274	        t = p.get("type", "string")
+   275	        t = "/".join(x for x in t if x != "null") if isinstance(t, list) else t
+   276	        desc = f": {p['description']}" if p.get("description") else ""
+   277	        lines.append(f"- {c} ({t}){desc}")
+   278	    return "\n".join(lines)
+   279	
+   280	
+   281	def _hit_block(n: int, h: Hit, snippet_chars: int) -> str:
+   282	    lines = [f"[{n}] {h.title}", f"URL: {h.url}"]
+   283	    if h.published_at:
+   284	        lines.append(f"Published: {h.published_at[:10]}")
+   285	    snip = h.snippet if len(h.snippet) <= snippet_chars else h.snippet[:snippet_chars] + "..."
+   286	    lines.append(snip)
+   287	    return "\n".join(lines)
+   288	
+   289	
+   290	def batch_prompt(spec: TableSpec, row_indexes: list[int], hits: list[Hit], query: str, today: date,
+   291	                 snippet_chars: int) -> str:
+   292	    """The user message for one chunk's Haiku extraction. Rows are shown as R1..Rn in chunk order."""
+   293	    rows = "\n".join(f"R{k}: " + json.dumps(spec.rows[i], ensure_ascii=False)
+   294	                     for k, i in enumerate(row_indexes, 1))
+   295	    results = "\n\n".join(_hit_block(n, h, snippet_chars) for n, h in enumerate(hits, 1)) or "No results."
+   296	    return (f"Today is {today.isoformat()}.\n\n"
+   297	            f"Table request: {query}\n\n"
+   298	            f"Rows to fill (fill only these):\n{rows}\n\n"
+   299	            f"Columns to fill for each row:\n{_column_lines(spec)}\n\n"
+   300	            f"Search results:\n{results}\n\n"
+   301	            f"{_BATCH_RULES}")
+   302	
+   303	
+   304	def parse_cells(text: str, spec: TableSpec, row_indexes: list[int]) -> list[dict]:
+   305	    """The extractor's cells, mapped to table row indexes: [{row, field, value, url, quote}].
+   306	
+   307	    Drops anything malformed: unknown row ids or columns, empty values, missing url or quote.
+   308	    The first cell given for a (row, field) wins.
+   309	    """
+   310	    m = re.search(r"\{.*\}", text or "", re.S)
+   311	    if not m:
+   312	        return []
+   313	    try:
+   314	        raw = json.loads(m.group()).get("cells")
+   315	    except (json.JSONDecodeError, AttributeError):
+   316	        return []
+   317	    out, seen = [], set()
+   318	    for c in raw if isinstance(raw, list) else []:
+   319	        if not isinstance(c, dict):
+   320	            continue
+   321	        rid, col = str(c.get("row", "")).strip().upper(), c.get("field")
+   322	        k = int(rid[1:]) if re.fullmatch(r"R\d+", rid) else 0
+   323	        if not 1 <= k <= len(row_indexes) or col not in spec.answer_columns:
+   324	            continue
+   325	        value, url, quote = c.get("value"), c.get("url"), c.get("quote")
+   326	        if value is None or (isinstance(value, str) and not value.strip()):
+   327	            continue
+   328	        if not (isinstance(url, str) and url.strip() and isinstance(quote, str) and quote.strip()):
+   329	            continue
+   330	        key = (row_indexes[k - 1], col)
+   331	        if key in seen:
+   332	            continue
+   333	        seen.add(key)
+   334	        out.append({"row": key[0], "field": col, "value": value.strip() if isinstance(value, str) else value,
+   335	                    "url": url.strip(), "quote": quote.strip()})
+   336	    return out
+   337	
+   338	
+   339	# ---------------------------------------------------------------- stages (builder, from an Opus brief)
+   340	
+   341	# A gap-stage row starts only when the table has at least this much left.
+   342	ROW_MIN_USD = {Effort.LOW: Decimal("0.007"), Effort.MEDIUM: Decimal("0.03"), Effort.HIGH: Decimal("0.08")}
+   343	
+   344	SKIPPED_REASON = "table budget used up before this row was researched"
+   345	NOT_IN_BATCH_REASON = "not found in the batch search"
+   346	
+   347	
+   348	def chunk_rows(n_rows: int, size: int = config.TABLE_CHUNK) -> list[list[int]]:
+   349	    """Row indexes in order, in groups of `size`."""
+   350	    return [list(range(i, min(i + size, n_rows))) for i in range(0, n_rows, size)]
+   351	
+   352	
+   353	def column_phrase(col: str) -> str:
+   354	    return col.replace("_", " ")
+   355	
+   356	
+   357	def batch_query(spec: TableSpec, row_indexes: list[int]) -> str:
+   358	    return ("; ".join(spec.label(i) for i in row_indexes) + ": "
+   359	            + ", ".join(column_phrase(c) for c in spec.answer_columns))
+   360	
+   361	
+   362	def _response_text(resp) -> str:
+   363	    return " ".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+   364	
+   365	
+   366	async def batch_chunk(row_indexes: list[int], spec: TableSpec, ctx: RunContext) -> dict[tuple[int, str], FieldAnswer]:
+   367	    """One wide search and one Haiku extraction for a chunk. Returns only verified cells."""
+   368	    hits = await tools.batch_search(ctx, batch_query(spec, row_indexes), config.TABLE_BATCH_RESULTS)
+   369	    if not hits:
+   370	        return {}
+   371	    try:
+   372	        resp = await ctx.llm.turn(
+   373	            model=config.READER_MODEL, effort="low", max_tokens=8000, purpose="table_batch",
+   374	            system=BATCH_SYSTEM, thinking={"type": "disabled"}, cache=False,
+   375	            messages=[{"role": "user", "content": batch_prompt(spec, row_indexes, hits, ctx.params.query,
+   376	                                                               ctx.today, config.TABLE_BATCH_SNIPPET)}])
+   377	    except BudgetRefused:
+   378	        return {}
+   379	    except Exception as e:
+   380	        ctx.tracer.emit("table", stage="batch", error=f"{type(e).__name__}: {e}"[:500])
+   381	        return {}
+   382	    out: dict[tuple[int, str], FieldAnswer] = {}
+   383	    for c in parse_cells(_response_text(resp), spec, row_indexes):
+   384	        r, col = c["row"], c["field"]
+   385	        path = spec.path(r, col)
+   386	        ans = FieldAnswer(field=path, value=c["value"], field_type=FieldType.SOURCED, url=c["url"],
+   387	                          quote=c["quote"])
+   388	        check = verify_field(ans, ctx.store)
+   389	        ans.citation_status = check.status
+   390	        ctx.tracer.child(r).emit("verify", field=path, status=check.status, detail=check.detail,
+   391	                                 value=ans.value, field_type=ans.field_type, url=ans.url, quote=ans.quote,
+   392	                                 stage="batch")
+   393	        if check.status == CitationStatus.VERIFIED:
+   394	            out[(r, col)] = ans
+   395	    return out
+   396	
+   397	
+   398	def gap_list(spec: TableSpec, filled: dict) -> list[tuple[int, list[str]]]:
+   399	    """(row, missing columns) for rows with gaps, most gaps first, then row order."""
+   400	    gaps = []
+   401	    for i in range(len(spec.rows)):
+   402	        missing = [c for c in spec.answer_columns if (i, c) not in filled]
+   403	        if missing:
+   404	            gaps.append((i, missing))
+   405	    gaps.sort(key=lambda g: (-len(g[1]), g[0]))
+   406	    return gaps
+   407	
+   408	
+   409	def row_params(spec: TableSpec, row: int, missing: list[str], params: RunParams) -> RunParams:
+   410	    item_props = spec.item_schema.get("properties") or {}
+   411	    schema = {"type": "object",
+   412	              "properties": {c: item_props.get(c, {"type": ["string", "null"]}) for c in missing},
+   413	              "required": list(missing), "additionalProperties": False}
+   414	    return RunParams(query=f"{spec.label(row)}: {', '.join(column_phrase(c) for c in missing)}",
+   415	                     effort=params.effort, output_schema=schema, instructions=params.query)
+   416	
+   417	
+   418	async def fill_row_gaps(row: int, missing: list[str], spec: TableSpec,
+   419	                        ctx: RunContext) -> tuple[dict[str, FieldAnswer], Decimal]:
+   420	    """A small run of the normal loop for one row's missing cells.
+   421	
+   422	    Returns ({column: answer}, the row run's own dollars). Answers carry the cell path as `field`.
+   423	    """
+   424	    from . import agent   # agent.py imports this module
+   425	
+   426	    rt = ctx.tracer.child(row)
+   427	    led = ctx.ledger.child(config.row_tier(ctx.params.effort), tracer=rt)
+   428	    row_ctx = dataclasses.replace(
+   429	        ctx, params=row_params(spec, row, missing, ctx.params), ledger=led, tracer=rt,
+   430	        llm=LLM(led, rt, ctx.llm.client), state=LoopState(), row_index=row, table_stats=None)
+   431	    try:
+   432	        sub = await agent.answer_question(row_ctx)
+   433	        answers = {}
+   434	        for col in missing:
+   435	            a = sub.answers.get(col) or FieldAnswer(field=col, reason="missing from row run")
+   436	            answers[col] = dataclasses.replace(a, field=spec.path(row, col))
+   437	    except Exception as e:
+   438	        reason = f"row run failed: {type(e).__name__}"
+   439	        answers = {col: FieldAnswer(field=spec.path(row, col), reason=reason) for col in missing}
+   440	    return answers, led.own_spent
+   441	
+   442	
+   443	async def fill_table(ctx: RunContext) -> Submission:
+   444	    spec = table_spec(ctx.params)
+   445	    if spec is None:
+   446	        raise ValueError("fill_table needs input.data rows")
+   447	    effort = Effort(ctx.params.effort)
+   448	    ledger = ctx.ledger
+   449	
+   450	    # ---- batch stage
+   451	    chunks = chunk_rows(len(spec.rows))
+   452	    results = await asyncio.gather(*[batch_chunk(c, spec, ctx) for c in chunks], return_exceptions=True)
+   453	    batch: dict[tuple[int, str], FieldAnswer] = {}
+   454	    for r in results:
+   455	        if isinstance(r, BaseException):
+   456	            ctx.tracer.emit("table", stage="batch", error=f"{type(r).__name__}: {r}"[:500])
+   457	        else:
+   458	            batch.update(r)
+   459	    batch_usd = ledger.spent
+   460	    ctx.tracer.emit("table", stage="batch", chunks=len(chunks), cells=len(spec.rows) * len(spec.answer_columns),
+   461	                    filled=len(batch), spent_usd=batch_usd)
+   462	
+   463	    # ---- gap stage
+   464	    gaps = gap_list(spec, batch)
+   465	    gap_answers: dict[tuple[int, str], FieldAnswer] = {}
+   466	    skipped: set[int] = set()
+   467	    started: list[int] = []
+   468	    gap_usd = Decimal(0)
+   469	
+   470	    def out_of_time() -> bool:
+   471	        return ledger.elapsed() >= 0.85 * ledger.tier.time_s
+   472	
+   473	    # Waves of up to TABLE_ROW_CONCURRENCY rows, most gaps first. A wave takes only as many rows as
+   474	    # the money left covers at ROW_MIN_USD each, so rows never start without the money to finish;
+   475	    # money a wave does not use goes to the next one.
+   476	    queue = list(gaps)
+   477	    while queue and not out_of_time():
+   478	        n = min(int(ledger.usd_left() // ROW_MIN_USD[effort]), config.TABLE_ROW_CONCURRENCY)
+   479	        wave, queue = queue[:n], queue[n:]
+   480	        if not wave:
+   481	            break
+   482	        started.extend(r for r, _ in wave)
+   483	        results = await asyncio.gather(*[fill_row_gaps(r, m, spec, ctx) for r, m in wave])
+   484	        for (row, _), (answers, spent) in zip(wave, results):
+   485	            gap_usd += spent
+   486	            for col, a in answers.items():
+   487	                gap_answers[(row, col)] = a
+   488	    skipped.update(r for r, _ in queue)
+   489	
+   490	    # ---- every cell
+   491	    final: dict[str, FieldAnswer] = {}
+   492	    for i in range(len(spec.rows)):
+   493	        for col in spec.answer_columns:
+   494	            path = spec.path(i, col)
+   495	            if (i, col) in batch:
+   496	                final[path] = batch[(i, col)]
+   497	            elif (i, col) in gap_answers:
+   498	                final[path] = gap_answers[(i, col)]
+   499	            elif i in skipped:
+   500	                final[path] = FieldAnswer(field=path, reason=SKIPPED_REASON)
+   501	            else:
+   502	                final[path] = FieldAnswer(field=path, reason=NOT_IN_BATCH_REASON)
+   503	
+   504	    stats = {"batchFilled": len(batch), "gapRows": len(started),
+   505	             "gapFilled": sum(1 for a in gap_answers.values() if a.value is not None),
+   506	             "skippedRows": len(skipped), "batchUsd": float(batch_usd), "gapUsd": float(gap_usd)}
+   507	    ctx.table_stats = stats
+   508	    if skipped:
+   509	        ctx.state.stop_cause = "budget_reached"
+   510	    ctx.tracer.emit("table", stage="done", **stats)
+   511	    return Submission(answers=final)

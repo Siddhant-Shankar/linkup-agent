@@ -1,0 +1,648 @@
+     1	"""The citation verifier: plain code, no model (decision 27, T3).
+     2	
+     3	For each sourced field: the URL was seen in this run, the quote is on the text we hold for that URL
+     4	(fetched page or search snippet, decision 28), and the digits in the value appear in the quote.
+     5	The bench runs the same functions on Exa's citations.
+     6	"""
+     7	from __future__ import annotations
+     8	
+     9	import re
+    10	import unicodedata
+    11	
+    12	from rapidfuzz import fuzz
+    13	
+    14	from .pages import PageStore
+    15	from .types import CitationStatus, FieldAnswer, FieldCheck, FieldType, Submission, VerifyReport
+    16	from .valuecheck import states_value
+    17	
+    18	FUZZY_MIN = 90          # rapidfuzz partial_ratio, 0-100
+    19	MIN_QUOTE_CHARS = 8     # after normalising, for an exact match ("Nov 9, 2026" in a listing)
+    20	MIN_FUZZY_CHARS = 20    # fuzzy matching only for longer quotes: "Nov 8, 2026" must not match "Nov 9, 2026"
+    21	
+    22	_TRANSLATE = str.maketrans({
+    23	    "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
+    24	    "“": '"', "”": '"', "„": '"', "″": '"', "«": '"', "»": '"',
+    25	    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
+    26	    " ": " ", " ": " ", " ": " ", "​": "",
+    27	    "*": "", "_": " ", "`": "", "#": "", "|": " ", "\\": "",
+    28	})
+    29	_MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+    30	_WS = re.compile(r"\s+")
+    31	
+    32	
+    33	def normalize(s: str) -> str:
+    34	    """Lowercase, NFKC, straight quotes and dashes, markdown links and emphasis removed, whitespace collapsed."""
+    35	    s = unicodedata.normalize("NFKC", s or "")
+    36	    s = _MD_LINK.sub(r"\1", s)
+    37	    s = s.translate(_TRANSLATE).lower()
+    38	    return _WS.sub(" ", s).strip()
+    39	
+    40	
+    41	def quote_on_page(quote: str, text: str) -> bool:
+    42	    q, t = normalize(quote), normalize(text)
+    43	    if len(q) < MIN_QUOTE_CHARS or not t:
+    44	        return False
+    45	    if q in t:
+    46	        return True
+    47	    # Strip an ellipsis the model may add at either end, then allow small differences.
+    48	    q = q.strip(" .…").strip()
+    49	    if q in t:
+    50	        return True
+    51	    if len(q) < MIN_FUZZY_CHARS or len(q) > len(t):
+    52	        # partial_ratio aligns the shorter string inside the longer one; a quote longer than the
+    53	        # page would pass just by containing it.
+    54	        return False
+    55	    # A near match may differ in wording, never in numbers: every number in the quote is on the page.
+    56	    page_nums = set(_digit_tokens(t))
+    57	    if any(n not in page_nums for n in _digit_tokens(q)):
+    58	        return False
+    59	    return fuzz.partial_ratio(q, t) >= FUZZY_MIN
+    60	
+    61	
+    62	# ---- numbers ----
+    63	_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+    64	_ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{1,2})(?:-(\d{1,2}))?")
+    65	_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august",
+    66	           "september", "october", "november", "december"]
+    67	
+    68	
+    69	def _digit_tokens(s: str) -> list[str]:
+    70	    """Each number as a bare digit string: separators and the decimal point dropped, leading zeros too."""
+    71	    out = []
+    72	    for m in _NUM.finditer(s):
+    73	        d = re.sub(r"\D", "", m.group()).lstrip("0")
+    74	        out.append(d or "0")
+    75	    return out
+    76	
+    77	
+    78	def _token_in(v: str, quote_tokens: list[str]) -> bool:
+    79	    for q in quote_tokens:
+    80	        if v == q:
+    81	            return True
+    82	        # 394328000000 vs "394,328 million"; 5660000000 vs "5.66 billion". Only for long values.
+    83	        if len(v) >= 4 and v.rstrip("0") and v.rstrip("0") == q.rstrip("0"):
+    84	            return True
+    85	    return False
+    86	
+    87	
+    88	def digits_in_quote(value, quote: str) -> bool:
+    89	    """Every number in the value also appears in the quote. True when the value has no digits."""
+    90	    if value is None:
+    91	        return True
+    92	    v = str(value)
+    93	    vt = _digit_tokens(v)
+    94	    if not vt:
+    95	        return True
+    96	    qn = normalize(quote)
+    97	    qt = _digit_tokens(qn)
+    98	    date = _ISO_DATE.match(v)
+    99	    for i, tok in enumerate(vt):
+   100	        if _token_in(tok, qt):
+   101	            continue
+   102	        # An ISO date's month may be written as a name: 2026-11-24 vs "November 24, 2026".
+   103	        if date and i == 1 and 1 <= int(tok) <= 12:
+   104	            name = _MONTHS[int(tok) - 1]
+   105	            if name in qn or f"{name[:3]} " in qn or f"{name[:3]}." in qn:
+   106	                continue
+   107	        return False
+   108	    return True
+   109	
+   110	
+   111	# ---- words ----
+   112	_WORD = re.compile(r"[^\W\d_]{3,}")
+   113	_VALUE_STOP = {"the", "and", "for", "inc", "ltd", "plc", "llc", "corp", "corporation", "company", "group",
+   114	               "of", "at", "de", "du", "des", "la", "le", "les", "und", "der", "die", "das", "von"}
+   115	
+   116	
+   117	def _fold(s: str) -> str:
+   118	    """normalize() plus accents removed, so 'Siège' matches 'siege'."""
+   119	    s = unicodedata.normalize("NFKD", normalize(s))
+   120	    return "".join(c for c in s if not unicodedata.combining(c))
+   121	
+   122	
+   123	def words_in_quote(value, quote: str) -> bool:
+   124	    """The value's words (3+ letters, not filler) appear in the quote: all of them for one or two
+   125	    words; for longer values at least 2, or a quarter, whichever is more.
+   126	
+   127	    Catches a quote that is on the page but says nothing about the value, e.g. a headline about
+   128	    other executives cited for "Richard McPhail". True when the value has no such words.
+   129	    """
+   130	    if value is None:
+   131	        return True
+   132	    words = [w for w in _WORD.findall(_fold(str(value))) if w not in _VALUE_STOP]
+   133	    if not words:
+   134	        return True
+   135	    q = set(_WORD.findall(_fold(quote)))
+   136	    hits = sum(1 for w in words if w in q)
+   137	    if len(words) <= 2:   # names: "Daniela Amodei" must not pass on a quote about Dario Amodei
+   138	        return hits == len(words)
+   139	    # Longer values are often spelled out where the page abbreviates ("EVP and CFO"): a backstop only.
+   140	    return hits >= max(2, -(-len(words) // 4))
+   141	
+   142	
+   143	CHECK_VERSION = 2   # decision 33. v1 is what v1-frozen ran; the scorer can still apply it.
+   144	
+   145	
+   146	def value_supported(value, text: str, version: int = CHECK_VERSION, *, links: bool = False) -> bool:
+   147	    """The text states the value. v1 compares digits and words; v2 also accepts equal numbers and dates."""
+   148	    if digits_in_quote(value, text) and words_in_quote(value, text):
+   149	        return True
+   150	    return version >= 2 and value is not None and states_value(value, text, links=links)
+   151	
+   152	
+   153	# ---- fields and submissions ----
+   154	def verify_field(ans: FieldAnswer, store: PageStore, version: int = CHECK_VERSION) -> FieldCheck:
+   155	    if ans.field_type == FieldType.NOT_FOUND or ans.value is None:
+   156	        return FieldCheck(ans.field, CitationStatus.NOT_CHECKED, "not_found")
+   157	    if not ans.url:
+   158	        return FieldCheck(ans.field, CitationStatus.URL_NOT_SEEN, "no url")
+   159	    if not store.was_seen(ans.url):
+   160	        return FieldCheck(ans.field, CitationStatus.URL_NOT_SEEN, ans.url)
+   161	    if not ans.quote:
+   162	        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "no quote")
+   163	    if normalize(ans.quote) == normalize(str(ans.value)):
+   164	        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "quote is only the value")
+   165	    if len(normalize(ans.quote)) < MIN_QUOTE_CHARS:
+   166	        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "quote too short")
+   167	    texts = store.texts_for(ans.url)
+   168	    if not texts:
+   169	        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, "no text held for url")
+   170	    if not any(quote_on_page(ans.quote, t) for t in texts):
+   171	        return FieldCheck(ans.field, CitationStatus.QUOTE_NOT_ON_PAGE, ans.quote[:200])
+   172	    # An estimate is derived, so its digits need not be in the quote; a sourced value's must be.
+   173	    if ans.field_type == FieldType.SOURCED and not value_supported(ans.value, ans.quote, version, links=True):
+   174	        what = "words of" if digits_in_quote(ans.value, ans.quote) else "numbers in"
+   175	        return FieldCheck(ans.field, CitationStatus.VALUE_NOT_IN_QUOTE, f"{what} {ans.value!r} not in quote")
+   176	    return FieldCheck(ans.field, CitationStatus.VERIFIED)
+   177	
+   178	
+   179	def verify_submission(sub: Submission, store: PageStore) -> VerifyReport:
+   180	    """Checks every field and records the status on each FieldAnswer."""
+   181	    report = VerifyReport()
+   182	    for name, ans in sub.answers.items():
+   183	        check = verify_field(ans, store)
+   184	        ans.citation_status = check.status
+   185	        report.checks[name] = check
+   186	    return report
+   187	
+   188	
+   189	def nullify_failed(sub: Submission, report: VerifyReport) -> list[str]:
+   190	    """Failed fields become null, not_found, reason 'unverified'. The failed citation stays for the trace."""
+   191	    failed = report.failed
+   192	    for name in failed:
+   193	        a = sub.answers[name]
+   194	        a.reason = f"unverified ({report.checks[name].status.value}): {a.value!r}"
+   195	        a.value = None
+   196	        a.field_type = FieldType.NOT_FOUND
+   197	    return failed
+   198	"""Citation check v2: does this text state this value, once numbers and dates are normalised? (decision 33)
+   199	
+   200	v1 (verify.digits_in_quote and words_in_quote) compares digit strings and words, so "132117" misses
+   201	"132 117" and "Approximately $2.7 billion" misses "$2.7B". v2 compares what the numbers and dates mean:
+   202	
+   203	- 132 117 = 132,117 = 132117; 2.7 billion = $2.7B = 2,700 million = 2700000000; 4.00 = 4
+   204	- 478,834 million = 478,834 in a table given in thousands, millions or billions
+   205	- 2026-11-02 = November 2, 2026 = 2 Nov 2026 = 02/11/2026 = 11/02/2026
+   206	- a version number such as 3.15.2 must appear whole
+   207	- approximation and currency words ("approximately", "dollars") don't have to appear
+   208	
+   209	Every number, date and version in the value still has to be in the text, and so do its other words, by
+   210	v1's rule. verify.value_supported accepts a value when v1 or v2 does, so v2 never drops what v1 kept.
+   211	"""
+   212	from __future__ import annotations
+   213	
+   214	import re
+   215	from decimal import Decimal
+   216	
+   217	_SCALE = {"thousand": 3, "k": 3, "tausend": 3, "mille": 3,
+   218	          "million": 6, "millions": 6, "mn": 6, "m": 6, "mio": 6, "millionen": 6,
+   219	          "billion": 9, "billions": 9, "bn": 9, "b": 9, "milliard": 9, "milliards": 9, "mrd": 9,
+   220	          "milliarde": 9, "milliarden": 9,
+   221	          "trillion": 12, "trillions": 12, "tn": 12}
+   222	_LETTERS = {"k", "m", "b"}                     # only right after the digits: "2.7b", not "5 m"
+   223	_WORDS = "|".join(sorted((w for w in _SCALE if w not in _LETTERS), key=len, reverse=True))
+   224	_NUM = re.compile(
+   225	    r"(?<!\d)(?<!\d[.,])"
+   226	    r"(?:(?P<comma>\d{1,3}(?:,\d{3})+(?:\.\d+)?)"       # 132,117.5
+   227	    r"|(?P<space>\d{1,3}(?: \d{3})+(?:[.,]\d+)?)"       # 132 117,5
+   228	    r"|(?P<dots>\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?)"       # 1.636.129
+   229	    r"|(?P<dec>\d+,\d{1,2})"                            # 2,7
+   230	    r"|(?P<plain>\d+(?:\.\d+)?))(?!\d)"
+   231	    rf"(?:[ -]?(?P<word>{_WORDS})\b|(?P<letter>[kmb])\b)?")
+   232	_VERSION = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?!\d|\.\d)")
+   233	_GROUPED = re.compile(r"\d{1,3}(?:\.\d{3}){2,}")
+   234	
+   235	_MONTHS: dict[str, int] = {}
+   236	for _i, _names in enumerate((
+   237	        "january jan janvier januar", "february feb fevrier februar", "march mar mars marz", "april apr avril",
+   238	        "may mai", "june jun juin juni", "july jul juillet juli", "august aug aout", "september sept sep septembre",
+   239	        "october oct octobre oktober okt", "november nov novembre", "december dec decembre dezember dez"), start=1):
+   240	    for _n in _names.split():
+   241	        _MONTHS[_n] = _i
+   242	_MON = "|".join(sorted(_MONTHS, key=len, reverse=True))
+   243	_YMD = re.compile(r"(?<!\d)(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?(?![\d])")
+   244	_XXY = re.compile(r"(?<!\d)(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)")
+   245	_MDY = re.compile(rf"\b({_MON})\b\.? (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})(?!\d)")
+   246	_DMY = re.compile(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th|er)?\.? ({_MON})\b\.?,? (\d{{4}})(?!\d)")
+   247	_MY = re.compile(rf"\b({_MON})\b\.?,? (\d{{4}})(?!\d)")
+   248	
+   249	_FILLER = re.compile(r"\b(?:approximately|approx|about|around|roughly|circa|environ|etwa|rund|usd|eur|gbp|"
+   250	                     r"dollars?|euros?|percent)\b")
+   251	
+   252	Date = tuple[int, int, int | None]
+   253	
+   254	
+   255	def _ok(y: int, m: int, d: int | None) -> bool:
+   256	    return 1 <= m <= 12 and (d is None or 1 <= d <= 31)
+   257	
+   258	
+   259	def dates(text: str) -> list[tuple[tuple[int, int], set[Date]]]:
+   260	    """(span, possible readings) for each date. 07/10/2026 has two readings."""
+   261	    out: list[tuple[tuple[int, int], set[Date]]] = []
+   262	
+   263	    def add(m: re.Match, *readings: Date) -> None:
+   264	        good = {r for r in readings if _ok(*r)}
+   265	        if good and not any(m.start() < e and s < m.end() for (s, e), _ in out):
+   266	            out.append((m.span(), good))
+   267	
+   268	    for m in _YMD.finditer(text):
+   269	        add(m, (int(m[1]), int(m[2]), int(m[3]) if m[3] else None))
+   270	    for m in _XXY.finditer(text):
+   271	        add(m, (int(m[3]), int(m[2]), int(m[1])), (int(m[3]), int(m[1]), int(m[2])))
+   272	    for m in _MDY.finditer(text):
+   273	        add(m, (int(m[3]), _MONTHS[m[1]], int(m[2])))
+   274	    for m in _DMY.finditer(text):
+   275	        add(m, (int(m[3]), _MONTHS[m[2]], int(m[1])))
+   276	    for m in _MY.finditer(text):
+   277	        add(m, (int(m[2]), _MONTHS[m[1]], None))
+   278	    return out
+   279	
+   280	
+   281	def numbers(text: str) -> list[tuple[tuple[int, int], Decimal, bool]]:
+   282	    """(span, value, has a scale word) for each number."""
+   283	    out = []
+   284	    for m in _NUM.finditer(text):
+   285	        if m["comma"]:
+   286	            n = m["comma"].replace(",", "")
+   287	        elif m["space"]:
+   288	            n = m["space"].replace(" ", "").replace(",", ".")
+   289	        elif m["dots"]:
+   290	            n = m["dots"].replace(".", "").replace(",", ".")
+   291	        else:
+   292	            n = (m["dec"] or m["plain"]).replace(",", ".")
+   293	        scale = m["word"] or m["letter"]
+   294	        out.append((m.span(), Decimal(n) * 10 ** _SCALE[scale] if scale else Decimal(n), bool(scale)))
+   295	    return out
+   296	
+   297	
+   298	def _same_number(v: Decimal, v_scaled: bool, q: Decimal, q_scaled: bool) -> bool:
+   299	    if v == q:
+   300	        return True
+   301	    # "478,834 million" against a cell reading 478,834 in a table headed "in millions".
+   302	    return v_scaled and not q_scaled and q >= 1000 and any(v == q * 10 ** k for k in (3, 6, 9))
+   303	
+   304	
+   305	def _blank_out(text: str, spans: list[tuple[int, int]]) -> str:
+   306	    for s, e in spans:
+   307	        text = text[:s] + " " * (e - s) + text[e:]
+   308	    return text
+   309	
+   310	
+   311	def states_value(value, text: str, *, links: bool = False) -> bool:
+   312	    """links=True also reads markdown link targets: right for a quote the agent chose, not for a whole page,
+   313	    where any link would do."""
+   314	    from .verify import _MD_LINK, _fold, words_in_quote
+   315	
+   316	    v, t = _fold(str(value)), _fold(text)
+   317	    if links:
+   318	        t += " " + " ".join(m.group().split("](", 1)[1] for m in _MD_LINK.finditer(text or "")).lower()
+   319	
+   320	    in_text = {d for _, ds in dates(t) for d in ds}
+   321	    vd = dates(v)
+   322	    for _, readings in vd:
+   323	        if not any(r in in_text or (r[2] is None and any(x[:2] == r[:2] for x in in_text)) for r in readings):
+   324	            return False
+   325	    v = _blank_out(v, [s for s, _ in vd])
+   326	
+   327	    versions = [m for m in _VERSION.finditer(v) if not _GROUPED.fullmatch(m.group())]
+   328	    found = {m.group() for m in _VERSION.finditer(t)}
+   329	    if any(m.group() not in found for m in versions):
+   330	        return False
+   331	    v = _blank_out(v, [m.span() for m in versions])
+   332	
+   333	    nums = numbers(v)
+   334	    tn = {(q, s) for _, q, s in numbers(t)} if nums else set()
+   335	    if not all(any(_same_number(n, sc, q, qs) for q, qs in tn) for _, n, sc in nums):
+   336	        return False
+   337	    rest = _FILLER.sub(" ", _blank_out(v, [s for s, _, _ in nums]))
+   338	    return words_in_quote(rest, text)
+   339	"""PageStore: the pages fetched in one run, and every URL the run has seen.
+   340	
+   341	A URL is "seen" when it came back in a search result or was fetched. The verifier only accepts
+   342	citations to seen URLs, and checks quotes against the stored page text.
+   343	"""
+   344	from __future__ import annotations
+   345	
+   346	import hashlib
+   347	from datetime import date
+   348	from urllib.parse import urlsplit, urlunsplit
+   349	
+   350	from .types import Page
+   351	
+   352	
+   353	def parse_date(value: str | None) -> date | None:
+   354	    """A Linkup publishedAt ('2026-11-17', '2026-11-17T09:30:00Z', ...) as a date, else None."""
+   355	    if not isinstance(value, str) or len(value) < 10:
+   356	        return None
+   357	    try:
+   358	        return date.fromisoformat(value[:10])
+   359	    except ValueError:
+   360	        return None
+   361	
+   362	
+   363	def norm_url(url: str) -> str:
+   364	    """Normalise a URL for comparison: lowercase scheme and host, drop fragment, 'www.', trailing slash."""
+   365	    u = urlsplit(url.strip())
+   366	    host = u.netloc.lower().removeprefix("www.")
+   367	    path = u.path.rstrip("/") or ""
+   368	    return urlunsplit((u.scheme.lower() or "https", host, path, u.query, ""))
+   369	
+   370	
+   371	class PageStore:
+   372	    def __init__(self) -> None:
+   373	        self._pages: dict[str, Page] = {}
+   374	        self._seen: set[str] = set()
+   375	        self.snippets: dict[str, str] = {}   # url -> search snippet, for citations to search results
+   376	        self.dates: dict[str, date] = {}     # url -> publishedAt from a search result
+   377	
+   378	    def put(self, url: str, text: str, render_js: bool = False) -> Page:
+   379	        page_id = hashlib.sha1(f"{url}\n{text}".encode("utf-8")).hexdigest()[:16]
+   380	        page = Page(page_id=page_id, url=url, text=text, render_js=render_js)
+   381	        self._pages[norm_url(url)] = page
+   382	        self._seen.add(norm_url(url))
+   383	        return page
+   384	
+   385	    def get(self, url: str) -> Page | None:
+   386	        return self._pages.get(norm_url(url))
+   387	
+   388	    def mark_seen(self, urls: list[str] | set[str]) -> None:
+   389	        self._seen.update(norm_url(u) for u in urls)
+   390	
+   391	    def add_snippet(self, url: str, snippet: str, published_at: str | None = None) -> None:
+   392	        key = norm_url(url)
+   393	        self._seen.add(key)
+   394	        if snippet and len(snippet) > len(self.snippets.get(key, "")):
+   395	            self.snippets[key] = snippet
+   396	        d = parse_date(published_at)
+   397	        if d is not None and (key not in self.dates or d > self.dates[key]):
+   398	            self.dates[key] = d
+   399	
+   400	    def published(self, url: str) -> date | None:
+   401	        """The publish date a search result gave for this URL, if any (decision 29)."""
+   402	        return self.dates.get(norm_url(url))
+   403	
+   404	    def was_seen(self, url: str) -> bool:
+   405	        return norm_url(url) in self._seen
+   406	
+   407	    def text_for(self, url: str) -> str | None:
+   408	        """The text a quote can be checked against: the fetched page, else the search snippet."""
+   409	        page = self.get(url)
+   410	        if page is not None:
+   411	            return page.text
+   412	        return self.snippets.get(norm_url(url))
+   413	
+   414	    def texts_for(self, url: str) -> list[str]:
+   415	        """Every text a quote for this URL may match: the fetched page and the search snippet."""
+   416	        out = []
+   417	        page = self.get(url)
+   418	        if page is not None and page.text:
+   419	            out.append(page.text)
+   420	        snip = self.snippets.get(norm_url(url))
+   421	        if snip:
+   422	            out.append(snip)
+   423	        return out
+   424	
+   425	    @property
+   426	    def pages(self) -> list[Page]:
+   427	        return list(self._pages.values())
+   428	"""Builds the run result in Exa Agent's response shape (decision 13), plus our own citation details.
+   429	
+   430	`output.structured` validates against the caller's schema; per-field url/quote/status live in
+   431	`citations`, next to Exa's `output.grounding`.
+   432	"""
+   433	from __future__ import annotations
+   434	
+   435	from datetime import UTC, datetime
+   436	
+   437	from jsonschema.validators import validator_for
+   438	
+   439	from .config import EXA_PRICE
+   440	from .types import FieldAnswer, FieldType, Submission, table_spec
+   441	
+   442	
+   443	def _iso(dt: datetime) -> str:
+   444	    return dt.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+   445	
+   446	
+   447	def _types(prop: dict | None) -> list[str]:
+   448	    t = (prop or {}).get("type")
+   449	    if t is None:
+   450	        return []
+   451	    return [t] if isinstance(t, str) else list(t)
+   452	
+   453	
+   454	def coerce_value(value, prop: dict | None):
+   455	    """Make a string value match the schema's declared type where that is safe; else leave it alone."""
+   456	    if value is None:
+   457	        return None
+   458	    types = _types(prop)
+   459	    if "string" in types and "integer" not in types and "number" not in types:
+   460	        return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+   461	    if isinstance(value, str):
+   462	        s = value.strip()
+   463	        if "integer" in types:
+   464	            try:
+   465	                return int(s.replace(",", "").replace(" ", ""))
+   466	            except ValueError:
+   467	                pass
+   468	        if "number" in types:
+   469	            try:
+   470	                return float(s.replace(",", "").replace("$", "").replace(" ", ""))
+   471	            except ValueError:
+   472	                pass
+   473	        if "boolean" in types and s.lower() in ("true", "false"):
+   474	            return s.lower() == "true"
+   475	    return value
+   476	
+   477	
+   478	def validate_structured(output: dict | None, schema: dict | None) -> list[str]:
+   479	    if not schema:
+   480	        return []
+   481	    if output is None:
+   482	        return ["no structured output"]
+   483	    cls = validator_for(schema)
+   484	    return [e.message for e in cls(schema).iter_errors(output)]
+   485	
+   486	
+   487	def _title_for(ctx, url: str | None) -> str | None:
+   488	    """No title is recorded anywhere yet (PageStore and trace events carry none); a later change fills this."""
+   489	    return None
+   490	
+   491	
+   492	def _confidence(a: FieldAnswer) -> str:
+   493	    if a.field_type == FieldType.SOURCED and a.citation_status.value == "verified":
+   494	        return "high"
+   495	    if a.field_type == FieldType.ESTIMATE:
+   496	        return "medium"
+   497	    return "low"
+   498	
+   499	
+   500	def _text(sub: Submission, ctx, structured: dict | None) -> str:
+   501	    if ctx.params.output_schema is None:
+   502	        a = sub.answers.get("answer")
+   503	        if a is None or a.value is None:
+   504	            return f"No answer found: {a.reason if a else None}"
+   505	        text = str(a.value)
+   506	        if a.url:
+   507	            text += f"\nSources: {a.url}"
+   508	        return text
+   509	    lines = []
+   510	    for f in ctx.params.fields:
+   511	        a = sub.answers.get(f) or FieldAnswer(field=f)
+   512	        if a.value is None:
+   513	            lines.append(f"{f}: not found ({a.reason})")
+   514	        else:
+   515	            lines.append(f"{f}: {a.value}")
+   516	    if sub.note:
+   517	        lines.append(f"Note: {sub.note}")
+   518	    return "\n".join(lines)
+   519	
+   520	
+   521	def _sum(events: list[dict] | None, key: str) -> int:
+   522	    return sum(int(e.get(key) or 0) for e in (events or []) if e.get("kind") == "llm_call")
+   523	
+   524	
+   525	def _grounding_entry(ctx, field: str, a: FieldAnswer) -> dict:
+   526	    cite = {"url": a.url}
+   527	    title = _title_for(ctx, a.url)
+   528	    if title:
+   529	        cite["title"] = title
+   530	    return {"field": field, "citations": [cite] if a.url else [], "confidence": _confidence(a)}
+   531	
+   532	
+   533	def _citation_entry(ctx, a: FieldAnswer) -> dict:
+   534	    return {"value": a.value, "url": a.url, "title": _title_for(ctx, a.url), "quote": a.quote,
+   535	            "field_type": a.field_type.value, "citation_status": a.citation_status.value,
+   536	            "reason": a.reason}
+   537	
+   538	
+   539	def _build_table(sub: Submission, ctx, spec) -> dict:
+   540	    """Table result: one object per input row, one cited cell per row and answer column."""
+   541	    item_props = spec.item_schema.get("properties") or {}
+   542	    structured_rows, grounding, citations, lines = [], [], {}, []
+   543	    cells = filled = verified = 0
+   544	    for i, row in enumerate(spec.rows):
+   545	        out_row, parts = {}, []
+   546	        cell_values = {}
+   547	        for col in item_props:
+   548	            if col in spec.key_columns:
+   549	                out_row[col] = row.get(col)
+   550	                continue
+   551	            path = spec.path(i, col)
+   552	            a = sub.answers.get(path) or FieldAnswer(field=path)
+   553	            value = coerce_value(a.value, item_props.get(col))
+   554	            out_row[col] = value
+   555	            cell_values[col] = (a, value)
+   556	            citations[path] = _citation_entry(ctx, a)
+   557	        for col in spec.answer_columns:
+   558	            if col not in cell_values:
+   559	                continue
+   560	            a, value = cell_values[col]
+   561	            cells += 1
+   562	            if value is None:
+   563	                parts.append(f"{col}=not found ({a.reason})")
+   564	                continue
+   565	            filled += 1
+   566	            verified += a.citation_status.value == "verified"
+   567	            grounding.append(_grounding_entry(ctx, spec.path(i, col), a))
+   568	            parts.append(f"{col}={value}")
+   569	        structured_rows.append(out_row)
+   570	        lines.append(f"{spec.label(i)}: {'; '.join(parts)}")
+   571	    if sub.note:
+   572	        lines.append(f"Note: {sub.note}")
+   573	    effort = ctx.params.effort
+   574	    table = {"rows": len(spec.rows), "cells": cells, "filled": filled, "verified": verified,
+   575	             "exaPriceDollars": float(EXA_PRICE[effort]), "capDollars": float(ctx.ledger.cap)}
+   576	    stats = getattr(ctx, "table_stats", None)
+   577	    if isinstance(stats, dict):
+   578	        table.update(stats)
+   579	    return {"structured": {spec.array_field: structured_rows}, "grounding": grounding,
+   580	            "citations": citations, "text": "\n".join(lines), "table": table}
+   581	
+   582	
+   583	def _build_single(sub: Submission, ctx) -> dict:
+   584	    schema = ctx.params.output_schema
+   585	    fields = ctx.params.fields
+   586	    answers = {f: sub.answers.get(f) or FieldAnswer(field=f) for f in fields}
+   587	
+   588	    structured = None
+   589	    if schema is not None:
+   590	        props = schema.get("properties") or {}
+   591	        structured = {f: coerce_value(answers[f].value, props.get(f)) for f in fields}
+   592	
+   593	    grounding = []
+   594	    for f in fields:
+   595	        a = answers[f]
+   596	        value = structured[f] if structured is not None else a.value
+   597	        if value is None:
+   598	            continue
+   599	        grounding.append(_grounding_entry(ctx, f, a))
+   600	
+   601	    citations = {f: _citation_entry(ctx, a) for f, a in answers.items()}
+   602	    return {"structured": structured, "grounding": grounding, "citations": citations,
+   603	            "text": _text(sub, ctx, structured)}
+   604	
+   605	
+   606	def build_result(sub: Submission, ctx, *, status: str, ms: int, created_at: datetime,
+   607	                 completed_at: datetime, stop_reason: str, error: dict | None = None) -> dict:
+   608	    params, ledger, tracer = ctx.params, ctx.ledger, ctx.tracer
+   609	    schema = params.output_schema
+   610	    spec = table_spec(params)
+   611	    built = _build_table(sub, ctx, spec) if spec else _build_single(sub, ctx)
+   612	    structured, grounding, citations = built["structured"], built["grounding"], built["citations"]
+   613	
+   614	    events = tracer.events
+   615	    tokens = {"inputTokens": _sum(events, "input_tokens"), "outputTokens": _sum(events, "output_tokens"),
+   616	              "cacheReadTokens": _sum(events, "cache_read_tokens"),
+   617	              "cacheWriteTokens": _sum(events, "cache_write_tokens")}
+   618	
+   619	    request = {"query": params.query, "effort": getattr(params.effort, "value", params.effort),
+   620	               "outputSchema": schema}
+   621	    if params.input_data is not None:
+   622	        request["input"] = {"data": params.input_data}
+   623	
+   624	    errors = validate_structured(structured, spec.output_schema if spec else schema)
+   625	    result = {
+   626	        "id": tracer.run_id,
+   627	        "object": "agent_run",
+   628	        "status": status,
+   629	        "stopReason": stop_reason,
+   630	        "createdAt": _iso(created_at),
+   631	        "completedAt": _iso(completed_at),
+   632	        "request": request,
+   633	        "error": error,
+   634	        "output": {"text": built["text"], "structured": structured, "grounding": grounding},
+   635	        "usage": {"agentComputeUnits": sum(tokens.values()), "searches": ledger.searches,
+   636	                  "emails": 0, "phoneNumbers": 0},
+   637	        "costDollars": {"total": float(ledger.spent), "agentCompute": float(ledger.llm_usd),
+   638	                        "search": float(ledger.linkup_usd), "emails": 0.0, "phoneNumbers": 0.0},
+   639	        "citations": citations,
+   640	        "traceId": tracer.run_id,
+   641	        "timing": {"ms": ms},
+   642	        "budget": {"capDollars": float(ledger.cap), "fetches": ledger.fetches,
+   643	                   "deepSearches": ledger.deep, "turns": ledger.turns, **tokens},
+   644	        "validation": {"valid": not errors, "errors": errors},
+   645	    }
+   646	    if "table" in built:
+   647	        result["table"] = built["table"]
+   648	    return result

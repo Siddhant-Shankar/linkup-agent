@@ -1,0 +1,736 @@
+173a4f4 Merge pull request #4 from Siddhant-Shankar/build/m0-m2
+d1073bf Merge pull request #3 from Siddhant-Shankar/scaling-up
+a84db79 Final session export
+?? .claude/
+     1	"""Ledger: one run's dollars, counts and clock. Every Linkup and Claude call goes through it.
+     2	
+     3	- admit_linkup() runs before each Linkup call. It refuses past a count cap, past the clock, or when
+     4	  the call would eat into the reserve kept for the final submit turn (decision 27, T8). On admit it
+     5	  counts the call and deducts its exact price up front, so parallel calls can't overspend.
+     6	- admit_llm() runs before each Claude call with an estimate; charge_llm() records the real cost.
+     7	- must_stop() says the next main-model turn must be the last one (only submit_answer allowed).
+     8	"""
+     9	from __future__ import annotations
+    10	
+    11	import time
+    12	from collections.abc import Callable
+    13	from decimal import Decimal
+    14	
+    15	from .config import Tier, linkup_cost
+    16	from .trace import Tracer
+    17	
+    18	D = Decimal
+    19	
+    20	
+    21	class Ledger:
+    22	    def __init__(self, tier: Tier, cap: Decimal | None = None, tracer: Tracer | None = None,
+    23	                 clock: Callable[[], float] = time.monotonic):
+    24	        self.tier = tier
+    25	        self.cap = D(cap) if cap is not None else tier.cap_usd
+    26	        self.tracer = tracer
+    27	        self.clock = clock
+    28	        self.t0 = clock()
+    29	        self.llm_usd = D(0)
+    30	        self.linkup_usd = D(0)
+    31	        self.searches = 0
+    32	        self.deep = 0
+    33	        self.fetches = 0
+    34	        self.turns = 0                 # main-model turns started
+    35	        self.reserve = tier.reserve_usd
+    36	        self.refusals: list[str] = []
+    37	        self.held = D(0)               # estimates of Claude calls admitted but not yet charged
+    38	
+    39	    # ---- state ----
+    40	    @property
+    41	    def spent(self) -> Decimal:
+    42	        return self.llm_usd + self.linkup_usd
+    43	
+    44	    def elapsed(self) -> float:
+    45	        return self.clock() - self.t0
+    46	
+    47	    def committed(self) -> Decimal:
+    48	        """Money spent plus estimates held for Claude calls in flight."""
+    49	        return self.spent + self.held
+    50	
+    51	    def usd_left(self) -> Decimal:
+    52	        return self.cap - self.committed()
+    53	
+    54	    def _time_up(self) -> bool:
+    55	        return self.elapsed() >= 0.85 * self.tier.time_s
+    56	
+    57	    def left(self) -> dict:
+    58	        t = self.tier
+    59	        return {
+    60	            "usd": max(D(0), self.usd_left()).quantize(D("0.0001")),
+    61	            "searches": max(0, t.max_searches - self.searches),
+    62	            "deep_searches": max(0, t.max_deep - self.deep),
+    63	            "fetches": max(0, t.max_fetches - self.fetches),
+    64	            "turns": max(0, t.max_turns - self.turns),
+    65	            "seconds": max(0, int(t.time_s - self.elapsed())),
+    66	        }
+    67	
+    68	    def near_limit(self) -> bool:
+    69	        """80% of any cap used (decision 27: the WRAP_UP nudge)."""
+    70	        t = self.tier
+    71	        return (self.committed() >= D("0.8") * self.cap
+    72	                or self.searches >= 0.8 * t.max_searches
+    73	                or self.fetches >= 0.8 * t.max_fetches
+    74	                or self.turns >= 0.8 * t.max_turns
+    75	                or self.elapsed() >= 0.8 * t.time_s)
+    76	
+    77	    def must_stop(self) -> bool:
+    78	        """The next main turn is the last: turn cap, 85% of the clock, or $ too low for another normal turn.
+    79	
+    80	        A normal turn is admitted only if it leaves the reserve untouched (admit_llm), so it needs about
+    81	        2x the reserve. Below that, the next turn must be the final submit turn, which may spend the reserve.
+    82	        """
+    83	        return (self.turns >= self.tier.max_turns - 1
+    84	                or self._time_up()
+    85	                or self.usd_left() < 2 * self.reserve)
+    86	
+    87	    def _refuse(self, call: str, reason: str) -> str:
+    88	        self.refusals.append(reason)
+    89	        if self.tracer:
+    90	            self.tracer.emit("budget", call=call, cap_hit=reason, spent_usd=self.spent, left=self.left())
+    91	        return reason
+    92	
+    93	    # ---- Linkup ----
+    94	    def admit_linkup(self, kind: str, depth: str = "standard", render_js: bool = False) -> str | None:
+    95	        """None if admitted (count and price deducted now); otherwise the refusal reason."""
+    96	        t = self.tier
+    97	        price = linkup_cost(kind, depth, render_js)
+    98	        if self._time_up():
+    99	            return self._refuse(kind, "time")
+   100	        if kind == "search":
+   101	            if self.searches >= t.max_searches:
+   102	                return self._refuse(kind, "search_count")
+   103	            if depth == "deep" and self.deep >= t.max_deep:
+   104	                return self._refuse(kind, "deep_count")
+   105	        elif self.fetches >= t.max_fetches:
+   106	            return self._refuse(kind, "fetch_count")
+   107	        if self.committed() + price > self.cap - self.reserve:
+   108	            return self._refuse(kind, "usd")
+   109	        self._apply_linkup(kind, depth, price, 1)
+   110	        return None
+   111	
+   112	    def refund_linkup(self, kind: str, depth: str = "standard", render_js: bool = False) -> None:
+   113	        """A failed call is not billed; give back its count and price."""
+   114	        self._apply_linkup(kind, depth, linkup_cost(kind, depth, render_js), -1)
+   115	
+   116	    def _apply_linkup(self, kind: str, depth: str, price: Decimal, sign: int) -> None:
+   117	        """Add (sign=1) or remove (sign=-1) one Linkup call's count and price."""
+   118	        self.linkup_usd += sign * price
+   119	        if kind == "search":
+   120	            self.searches += sign
+   121	            self.deep += sign * (depth == "deep")
+   122	        else:
+   123	            self.fetches += sign
+   124	
+   125	    def _add_llm_usd(self, cost: Decimal) -> None:
+   126	        self.llm_usd += cost
+   127	
+   128	    # ---- Claude ----
+   129	    def admit_llm(self, estimate: Decimal, final: bool = False) -> bool:
+   130	        """A non-final call must leave the reserve untouched; the final turn may spend it."""
+   131	        limit = self.cap if final else self.cap - self.reserve
+   132	        ok = self.committed() + estimate <= limit
+   133	        if not ok:
+   134	            self._refuse("llm", "usd")
+   135	        else:
+   136	            self.held += estimate
+   137	        return ok
+   138	
+   139	    def charge_llm(self, cost: Decimal, main: bool = False, next_estimate: Decimal | None = None,
+   140	                   held: Decimal = D(0)) -> None:
+   141	        """T8: keep about 1.5x the next main turn's likely cost back for the final submit turn.
+   142	
+   143	        next_estimate (from llm.turn) prices the next turn with the prefix read from cache; without it,
+   144	        the last turn's own cost is used, which overstates it when that turn wrote the cache.
+   145	        """
+   146	        self.held -= held
+   147	        self._add_llm_usd(cost)
+   148	        if main:
+   149	            basis = next_estimate if next_estimate is not None else cost
+   150	            self.reserve = max(self.tier.reserve_usd, (D("1.5") * basis).quantize(D("0.000001")))
+   151	
+   152	    def release_llm(self, held: Decimal) -> None:
+   153	        """The Claude call failed; nothing was billed. Give back its held estimate."""
+   154	        self.held -= held
+   155	
+   156	    # ---- table rows ----
+   157	    def child(self, tier: Tier, tracer: Tracer | None = None) -> Ledger:
+   158	        """A row ledger: own count caps and clock, dollars shared with (charged to) this ledger."""
+   159	        return ChildLedger(self, tier, tracer)
+   160	
+   161	
+   162	class ChildLedger(Ledger):
+   163	    """One table row. Counts, clock and reserve are its own; the dollar cap and money are the parent's."""
+   164	
+   165	    def __init__(self, parent: Ledger, tier: Tier, tracer: Tracer | None = None):
+   166	        self.parent = parent
+   167	        self.tier = tier
+   168	        self.tracer = tracer if tracer is not None else parent.tracer
+   169	        self.clock = parent.clock
+   170	        self.t0 = self.clock()
+   171	        self.llm_usd = D(0)            # this row's own totals
+   172	        self.linkup_usd = D(0)
+   173	        self.searches = 0
+   174	        self.deep = 0
+   175	        self.fetches = 0
+   176	        self.turns = 0
+   177	        self.reserve = tier.reserve_usd
+   178	        self.refusals: list[str] = []
+   179	
+   180	    @property
+   181	    def cap(self) -> Decimal:
+   182	        return self.parent.cap
+   183	
+   184	    @property
+   185	    def spent(self) -> Decimal:
+   186	        return self.parent.spent
+   187	
+   188	    @property
+   189	    def held(self) -> Decimal:
+   190	        return self.parent.held
+   191	
+   192	    @held.setter
+   193	    def held(self, value: Decimal) -> None:
+   194	        self.parent.held = value
+   195	
+   196	    @property
+   197	    def own_spent(self) -> Decimal:
+   198	        return self.llm_usd + self.linkup_usd
+   199	
+   200	    def _time_up(self) -> bool:
+   201	        return super()._time_up() or self.parent._time_up()
+   202	
+   203	    def _apply_linkup(self, kind: str, depth: str, price: Decimal, sign: int) -> None:
+   204	        super()._apply_linkup(kind, depth, price, sign)
+   205	        self.parent._apply_linkup(kind, depth, price, sign)
+   206	
+   207	    def _add_llm_usd(self, cost: Decimal) -> None:
+   208	        super()._add_llm_usd(cost)
+   209	        self.parent._add_llm_usd(cost)
+   210	"""Submit gate: decide in plain code whether to push back once before accepting an answer (decision 27, T4 and T7)."""
+   211	from __future__ import annotations
+   212	
+   213	import re
+   214	from datetime import timedelta
+   215	from urllib.parse import urlsplit
+   216	
+   217	from .context import RunContext
+   218	from .types import FieldType, Submission
+   219	
+   220	_CURRENT_WORDS = [
+   221	    "current", "currently", "latest", "most recent", "recently", "newest", "now", "today",
+   222	    "as of today", "actuel", "actuelle", "dernier", "dernière", "aktuell", "aktuelle",
+   223	    "neueste", "derzeit",
+   224	]
+   225	_CURRENT_RE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) for w in _CURRENT_WORDS) + r")(?!\w)",
+   226	                         re.IGNORECASE)
+   227	
+   228	_NON_EN_WORDS = {"quelle", "quel", "est", "le", "la", "les", "des", "du", "selon", "ist", "die",
+   229	                 "der", "das", "von", "wie", "wer", "und", "welche"}
+   230	_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+   231	
+   232	
+   233	def is_current(query: str) -> bool:
+   234	    return _CURRENT_RE.search(query) is not None
+   235	
+   236	
+   237	def looks_non_english(query: str) -> bool:
+   238	    if any(ch.isalpha() and ord(ch) > 127 for ch in query):
+   239	        return True
+   240	    hits = sum(1 for w in _WORD_RE.findall(query.lower()) if w in _NON_EN_WORDS)
+   241	    return hits >= 2
+   242	
+   243	
+   244	_PRIMARY_SUFFIXES = (
+   245	    ".gov", ".gov.uk", ".gouv.fr", ".europa.eu", ".bund.de", ".admin.ch", "sec.gov", "insee.fr",
+   246	    "annuaire-entreprises.data.gouv.fr", "data.inpi.fr", "handelsregister.de",
+   247	    "unternehmensregister.de", "companieshouse.gov.uk",
+   248	    "find-and-update.company-information.service.gov.uk", "ecb.europa.eu", "federalreserve.gov",
+   249	    "python.org", "nobelprize.org",
+   250	)
+   251	_PRIMARY_LABELS = {"investor", "investors", "ir", "newsroom", "press", "news"}
+   252	
+   253	
+   254	def is_primary(url: str, query: str) -> bool:
+   255	    """True when the URL looks like the subject's own site, an official register, a regulator or a filing."""
+   256	    try:
+   257	        host = (urlsplit(url).hostname or "").lower()
+   258	    except ValueError:
+   259	        return False
+   260	    if host.startswith("www."):
+   261	        host = host[4:]
+   262	    if not host:
+   263	        return False
+   264	    if host.endswith(_PRIMARY_SUFFIXES):
+   265	        return True
+   266	    labels = host.split(".")
+   267	    if len(labels) > 2 and labels[0] in _PRIMARY_LABELS:
+   268	        return True
+   269	    if len(labels) < 2:
+   270	        return False
+   271	    idx = -2
+   272	    if len(labels) >= 3 and 2 <= len(labels[-2]) <= 3 and len(labels[-1]) == 2:
+   273	        idx = -3
+   274	    name = labels[idx]
+   275	    if len(name) < 3:
+   276	        return False
+   277	    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query, re.IGNORECASE) is not None
+   278	
+   279	
+   280	FRESH_DAYS = 365
+   281	
+   282	
+   283	def recent_cited_source(sub: Submission, ctx: RunContext) -> tuple[str, str] | None:
+   284	    """(url, date) of a cited source that search results dated within 12 months of today, else None.
+   285	
+   286	    Decision 29 (amends 27, T4 rule 1): such a source already meets the "current or latest" check,
+   287	    so no extra dated search is needed. Undated sources don't count.
+   288	    """
+   289	    since = ctx.today - timedelta(days=FRESH_DAYS)
+   290	    for a in sub.answers.values():
+   291	        if a.field_type == FieldType.NOT_FOUND or not a.url:
+   292	            continue
+   293	        d = ctx.store.published(a.url)
+   294	        if d is not None and since <= d <= ctx.today + timedelta(days=1):
+   295	            return a.url, d.isoformat()
+   296	    return None
+   297	
+   298	
+   299	def _fresh_met(sub: Submission, ctx: RunContext) -> bool:
+   300	    hit = recent_cited_source(sub, ctx)
+   301	    if hit is None:
+   302	        return False
+   303	    st = ctx.state
+   304	    if not st.fresh_by_citation:
+   305	        st.fresh_by_citation = True
+   306	        ctx.tracer.emit("gate", t4_met_by="cited_source_dated", url=hit[0], published=hit[1])
+   307	    return True
+   308	
+   309	
+   310	def _task_text(ctx: RunContext) -> str:
+   311	    """The query, plus the table request for a table row run (its query is only 'entity: columns')."""
+   312	    extra = getattr(ctx.params, "instructions", None)
+   313	    return f"{ctx.params.query} {extra}" if extra else ctx.params.query
+   314	
+   315	
+   316	def check_submission(sub: Submission, ctx: RunContext) -> list[tuple[str, str]]:
+   317	    """Push-backs not yet used, as (key, message). The caller records the keys in pushbacks_used."""
+   318	    st = ctx.state
+   319	    if st.final or ctx.ledger.must_stop() or ctx.ledger.left()["searches"] == 0:
+   320	        return []
+   321	
+   322	    answers = sub.answers.values()
+   323	    any_not_found = any(a.field_type == FieldType.NOT_FOUND for a in answers)
+   324	    any_found = any(a.field_type != FieldType.NOT_FOUND for a in answers)
+   325	    out: list[tuple[str, str]] = []
+   326	
+   327	    if "t7_rewrite" not in st.pushbacks_used and any_not_found \
+   328	            and not any(not s.seeded for s in st.searches):
+   329	        lang = " in the task's language and in English" if looks_non_english(ctx.params.query) else ""
+   330	        out.append(("t7_rewrite",
+   331	                    "Before answering 'not found', run at least one more search: rewrite the task "
+   332	                    f"as short keywords{lang}."))
+   333	
+   334	    if "t7_primary" not in st.pushbacks_used and ctx.tier.primary_source_min and any_not_found \
+   335	            and not st.primary_query_done:
+   336	        out.append(("t7_primary",
+   337	                    "Before answering 'not found', search a primary source: the official site, a "
+   338	                    "company register or a filing (use include_domains, or name the register in the query)."))
+   339	
+   340	    if "t4_dated" not in st.pushbacks_used and is_current(_task_text(ctx)) and any_found \
+   341	            and not st.dated_search_done and not _fresh_met(sub, ctx):
+   342	        since = (ctx.today - timedelta(days=365)).isoformat()
+   343	        out.append(("t4_dated",
+   344	                    "This task asks for a current or latest value. Run one search with from_date "
+   345	                    f"{since} using change words (appointed, named, steps down, announces, released) "
+   346	                    "and check that your answer is still current today."))
+   347	
+   348	    if "t4_confirm" not in st.pushbacks_used and ctx.tier.confirm_check:
+   349	        weak = [a.field for a in sub.answers.values()
+   350	                if a.field_type == FieldType.SOURCED and a.url
+   351	                and not is_primary(a.url, ctx.params.query)]
+   352	        if weak:
+   353	            out.append(("t4_confirm",
+   354	                        f"Confirm {', '.join(weak)} from a primary source (the company's own site, "
+   355	                        "an official register, a regulator or a filing) with one more search, then "
+   356	                        "submit again. Keep the answer if the primary source agrees."))
+   357	    return out
+   358	"""Effort tiers as data (decision 27, T6), plus the prices the Ledger charges.
+   359	
+   360	One loop reads these fields; there is no separate code path per tier.
+   361	Prices checked 2026-12-06: Claude from Anthropic's pricing table, Linkup from its docs.
+   362	"""
+   363	from __future__ import annotations
+   364	
+   365	from dataclasses import dataclass, replace
+   366	from decimal import Decimal
+   367	
+   368	from .types import Effort
+   369	
+   370	D = Decimal
+   371	
+   372	# Exa Agent's flat price per run at each effort (decision 10). Our hard $ cap per run.
+   373	EXA_PRICE = {Effort.LOW: D("0.025"), Effort.MEDIUM: D("0.10"), Effort.HIGH: D("0.50")}
+   374	
+   375	# Claude prices in $ per million tokens: input, output, cache read, cache write (5-minute TTL, 1.25x input).
+   376	CLAUDE_PRICES: dict[str, dict[str, Decimal]] = {
+   377	    "claude-haiku-5-5": {"input": D("0.10"), "output": D("0.50"), "cache_read": D("0.01"), "cache_write": D("0.125")},
+   378	    "claude-sonnet-5-5": {"input": D("2"), "output": D("10"), "cache_read": D("0.10"), "cache_write": D("2.50")},
+   379	    "claude-opus-5-5": {"input": D("4"), "output": D("20"), "cache_read": D("0.20"), "cache_write": D("5")},
+   380	}
+   381	# Haiku 5.5 bills prompts over 100K tokens at $0.50 in / $2.50 out.
+   382	HAIKU_LONG = {"threshold": 100_000, "input": D("0.50"), "output": D("2.50"), "cache_read": D("0.05"), "cache_write": D("0.625")}
+   383	
+   384	# Linkup, $ per call.
+   385	LINKUP_PRICES = {
+   386	    ("search", "standard"): D("0.005"),
+   387	    ("search", "fast"): D("0.005"),
+   388	    ("search", "deep"): D("0.05"),
+   389	    ("fetch", False): D("0.001"),
+   390	    ("fetch", True): D("0.005"),
+   391	}
+   392	
+   393	READER_MODEL = "claude-haiku-5-5"
+   394	
+   395	
+   396	@dataclass(frozen=True)
+   397	class Tier:
+   398	    effort: Effort
+   399	    model: str
+   400	    model_effort: str          # output_config.effort for the main model
+   401	    reader: bool               # Haiku condenses fetched pages (medium, high); low uses reader.trim
+   402	    max_searches: int          # includes the seeded first search
+   403	    max_deep: int              # deep searches, counted inside max_searches
+   404	    deep_policy: str           # "never" | "after_miss" (a standard search came back first) | "allowed"
+   405	    max_fetches: int
+   406	    max_turns: int             # main-model turns, final submit turn included
+   407	    time_s: float
+   408	    cap_usd: Decimal
+   409	    reserve_usd: Decimal       # starting reserve for the final submit turn (T8)
+   410	    max_tokens: int            # per main-model turn
+   411	    repair_turn: str           # T3, one turn after a failed citation check: "full" (may search and change
+   412	                               # the answer) | "quote" (low: only a better quote, no tools, decision 34)
+   413	    primary_source_min: bool   # T7: a primary-source query before "not found"
+   414	    confirm_check: bool        # T4, high only: one more search for weakly sourced fields
+   415	    snippet_chars: int = 1200  # per search hit shown to the model (probe: 1,200 scored 28/30)
+   416	    max_results: int = 8
+   417	    trim_tokens: int = 6000    # reader.trim target at low
+   418	
+   419	
+   420	TIERS: dict[Effort, Tier] = {
+   421	    Effort.LOW: Tier(
+   422	        effort=Effort.LOW, model="claude-haiku-5-5", model_effort="low", reader=False,
+   423	        max_searches=3, max_deep=0, deep_policy="never", max_fetches=2, max_turns=4, time_s=30,
+   424	        cap_usd=EXA_PRICE[Effort.LOW], reserve_usd=D("0.001"), max_tokens=4000,
+   425	        repair_turn="quote", primary_source_min=False, confirm_check=False,
+   426	    ),
+   427	    Effort.MEDIUM: Tier(
+   428	        effort=Effort.MEDIUM, model="claude-sonnet-5-5", model_effort="low", reader=True,
+   429	        max_searches=6, max_deep=1, deep_policy="after_miss", max_fetches=6, max_turns=5, time_s=90,
+   430	        cap_usd=EXA_PRICE[Effort.MEDIUM], reserve_usd=D("0.012"), max_tokens=8000,
+   431	        repair_turn="full", primary_source_min=True, confirm_check=False,
+   432	    ),
+   433	    Effort.HIGH: Tier(
+   434	        effort=Effort.HIGH, model="claude-opus-5-5", model_effort="medium", reader=True,
+   435	        max_searches=16, max_deep=2, deep_policy="allowed", max_fetches=15, max_turns=9, time_s=300,
+   436	        cap_usd=EXA_PRICE[Effort.HIGH], reserve_usd=D("0.035"), max_tokens=12000,
+   437	        repair_turn="full", primary_source_min=True, confirm_check=True,
+   438	    ),
+   439	}
+   440	
+   441	
+   442	def tier_for(effort: str | Effort) -> Tier:
+   443	    return TIERS[Effort(effort)]
+   444	
+   445	
+   446	def table_cap(effort: str | Effort) -> Decimal:
+   447	    """One cap per enrichment table: 2x Exa's price at that effort (decision 27, T5)."""
+   448	    return 2 * EXA_PRICE[Effort(effort)]
+   449	
+   450	
+   451	# ---- tables (milestone 5, decision 27 T5) ----
+   452	TABLE_CHUNK = 5               # rows per batch search
+   453	TABLE_BATCH_RESULTS = 20      # Linkup results per batch search (same $0.005 as 8)
+   454	TABLE_BATCH_SNIPPET = 1500    # characters of each result the batch extractor reads
+   455	TABLE_ROW_CONCURRENCY = 4     # gap-stage rows run at a time
+   456	TABLE_TIME_FACTOR = 4         # a table may take 4x the tier's per-run clock
+   457	
+   458	# A gap-stage row run: small, on the tier's own model. Its dollars come from the table ledger.
+   459	_ROW_LIMITS = {
+   460	    Effort.LOW: dict(max_searches=1, max_deep=0, max_fetches=0, max_turns=2, time_s=30),
+   461	    Effort.MEDIUM: dict(max_searches=2, max_deep=0, max_fetches=1, max_turns=3, time_s=60),
+   462	    Effort.HIGH: dict(max_searches=4, max_deep=0, max_fetches=3, max_turns=4, time_s=120),
+   463	}
+   464	
+   465	
+   466	def table_tier(effort: str | Effort) -> Tier:
+   467	    """The table ledger's tier: only the table $ cap and a longer clock bind; counts are per row."""
+   468	    t = tier_for(effort)
+   469	    big = 10**6
+   470	    return replace(t, cap_usd=table_cap(effort), max_searches=big, max_deep=big, max_fetches=big,
+   471	                   max_turns=big, time_s=t.time_s * TABLE_TIME_FACTOR)
+   472	
+   473	
+   474	def row_tier(effort: str | Effort) -> Tier:
+   475	    """A gap-stage row's own limits (child ledger); its $ cap is the table's."""
+   476	    return replace(tier_for(effort), cap_usd=table_cap(effort), **_ROW_LIMITS[Effort(effort)])
+   477	
+   478	
+   479	def claude_cost(model: str, input_tokens: int, output_tokens: int,
+   480	                cache_read: int = 0, cache_write: int = 0) -> Decimal:
+   481	    p = CLAUDE_PRICES[model]
+   482	    if model == "claude-haiku-5-5" and input_tokens + cache_read + cache_write > HAIKU_LONG["threshold"]:
+   483	        p = HAIKU_LONG
+   484	    m = D(1_000_000)
+   485	    return (D(input_tokens) * p["input"] + D(output_tokens) * p["output"]
+   486	            + D(cache_read) * p["cache_read"] + D(cache_write) * p["cache_write"]) / m
+   487	
+   488	
+   489	def linkup_cost(kind: str, depth: str = "standard", render_js: bool = False) -> Decimal:
+   490	    return LINKUP_PRICES[("search", depth)] if kind == "search" else LINKUP_PRICES[("fetch", render_js)]
+   491	"""RunContext and LoopState: one run's shared objects and loop flags (docs/diagrams/agent-loop.md).
+   492	
+   493	Kept in their own module so tools.py, gate.py and agent.py can all import them without cycles.
+   494	"""
+   495	from __future__ import annotations
+   496	
+   497	from dataclasses import dataclass, field
+   498	from datetime import date
+   499	
+   500	from .config import Tier
+   501	from .ledger import Ledger
+   502	from .linkup import LinkupClient
+   503	from .llm import LLM
+   504	from .pages import PageStore
+   505	from .trace import Tracer
+   506	from .types import RunParams
+   507	
+   508	
+   509	@dataclass
+   510	class SearchRecord:
+   511	    """One search the run actually executed (or served from the duplicate cache)."""
+   512	
+   513	    query: str
+   514	    depth: str
+   515	    from_date: str | None
+   516	    include_domains: list[str] | None
+   517	    urls: list[str]
+   518	    seeded: bool = False
+   519	
+   520	
+   521	@dataclass
+   522	class LoopState:
+   523	    messages: list = field(default_factory=list)
+   524	    queries_tried: dict[str, str] = field(default_factory=dict)   # duplicate key -> tool_result text
+   525	    searches: list[SearchRecord] = field(default_factory=list)
+   526	    dated_search_done: bool = False      # a search with from_date within ~13 months of today (T4)
+   527	    primary_query_done: bool = False     # a query aimed at a primary source (T7, medium and high)
+   528	    fresh_by_citation: bool = False      # T4 met by a cited source dated within 12 months (decision 29)
+   529	    pushbacks_used: set[str] = field(default_factory=set)
+   530	    nudged: bool = False
+   531	    repaired: bool = False
+   532	    wrapped: bool = False                # WRAP_UP already sent
+   533	    final: bool = False                  # FINAL_TURN sent: every tool but submit_answer is refused
+   534	    stop_cause: str | None = None        # Exa stopReason for the limit that forced the final turn
+   535	
+   536	
+   537	@dataclass
+   538	class RunContext:
+   539	    params: RunParams
+   540	    tier: Tier
+   541	    ledger: Ledger
+   542	    store: PageStore
+   543	    tracer: Tracer
+   544	    llm: LLM
+   545	    linkup: LinkupClient
+   546	    today: date
+   547	    state: LoopState = field(default_factory=LoopState)
+   548	    row_index: int | None = None
+   549	    table_stats: dict | None = None      # set by table.fill_table; shape.build_result reports it
+   550	"""LLM: every Claude call goes through LLM.turn, which checks the Ledger, charges it, and traces it.
+   551	
+   552	Messages API with our own loop (decision 1). Adaptive thinking with an explicit effort, top-level
+   553	automatic prompt caching, no forced tool_choice (BUILD.md, Claude API rules).
+   554	"""
+   555	from __future__ import annotations
+   556	
+   557	import time
+   558	from decimal import Decimal
+   559	
+   560	import anthropic
+   561	
+   562	from .config import claude_cost
+   563	from .ledger import Ledger
+   564	from .trace import Tracer
+   565	
+   566	
+   567	NEW_INPUT_TOKENS = 2000   # rough size of one turn's new tool results, for the reserve estimate
+   568	
+   569	
+   570	class BudgetRefused(RuntimeError):
+   571	    """The Ledger refused a Claude call: it would cross the $ cap."""
+   572	
+   573	
+   574	class LLM:
+   575	    def __init__(self, ledger: Ledger, tracer: Tracer, client: anthropic.AsyncAnthropic | None = None):
+   576	        self.ledger = ledger
+   577	        self.tracer = tracer
+   578	        self.client = client or anthropic.AsyncAnthropic(timeout=90.0, max_retries=2)
+   579	
+   580	    async def turn(self, *, model: str, effort: str, messages: list, max_tokens: int,
+   581	                   system: str | list | None = None, tools: list | None = None,
+   582	                   purpose: str = "loop", main: bool = False, final: bool = False,
+   583	                   estimate: Decimal | None = None, thinking: dict | None = None, cache: bool = True,
+   584	                   **extra):
+   585	        """thinking overrides adaptive thinking (Haiku 5.5 accepts {"type": "disabled"} at effort high or
+   586	        below); cache=False skips the cache write for a one-shot call that is never re-read."""
+   587	        est = estimate if estimate is not None else self.ledger.reserve
+   588	        if not self.ledger.admit_llm(est, final=final):
+   589	            raise BudgetRefused(f"{purpose}: ${self.ledger.spent} spent of ${self.ledger.cap}")
+   590	        if main:
+   591	            self.ledger.turns += 1
+   592	        kwargs = dict(model=model, max_tokens=max_tokens, messages=messages,
+   593	                      thinking=thinking or {"type": "adaptive"}, output_config={"effort": effort}, **extra)
+   594	        if cache:
+   595	            kwargs["cache_control"] = {"type": "ephemeral"}
+   596	        if system is not None:
+   597	            kwargs["system"] = system
+   598	        if tools:
+   599	            kwargs["tools"] = tools
+   600	        t0 = time.perf_counter()
+   601	        try:
+   602	            resp = await self.client.messages.create(**kwargs)
+   603	        except BaseException:
+   604	            self.ledger.release_llm(est)
+   605	            raise
+   606	        ms = int((time.perf_counter() - t0) * 1000)
+   607	        u = resp.usage
+   608	        cache_read = u.cache_read_input_tokens or 0
+   609	        cache_write = u.cache_creation_input_tokens or 0
+   610	        cost = claude_cost(model, u.input_tokens, u.output_tokens, cache_read, cache_write)
+   611	        # The next turn re-reads this whole prompt from cache, adds new tool results, writes similar output.
+   612	        next_est = claude_cost(model, NEW_INPUT_TOKENS, u.output_tokens,
+   613	                               cache_read=u.input_tokens + cache_read + cache_write)
+   614	        self.ledger.charge_llm(cost, main=main, next_estimate=next_est, held=est)
+   615	        self.tracer.emit(
+   616	            "llm_call", purpose=purpose, model=model, effort=effort, turn=self.ledger.turns if main else None,
+   617	            input_tokens=u.input_tokens, output_tokens=u.output_tokens,
+   618	            cache_read_tokens=cache_read, cache_write_tokens=cache_write,
+   619	            cost_usd=cost, ms=ms, stop_reason=resp.stop_reason,
+   620	            tool_calls=[b.name for b in resp.content if b.type == "tool_use"],
+   621	            text=" ".join(b.text for b in resp.content if b.type == "text")[:2000] or None,
+   622	            request_id=getattr(resp, "_request_id", None),
+   623	            refusal_category=(resp.stop_details.category
+   624	                              if resp.stop_reason == "refusal" and getattr(resp, "stop_details", None) else None),
+   625	            spent_usd=self.ledger.spent,
+   626	        )
+   627	        return resp
+   628	"""Async client for Linkup /search and /fetch. The agent's only web access.
+   629	
+   630	No budget logic here: tools.py admits each call through the Ledger first and traces it.
+   631	Retries twice on 429 and 5xx (and on network errors), with a short backoff.
+   632	"""
+   633	from __future__ import annotations
+   634	
+   635	import asyncio
+   636	import os
+   637	import time
+   638	from dataclasses import dataclass
+   639	
+   640	import httpx
+   641	
+   642	from .types import Hit
+   643	
+   644	BASE_URL = "https://api.linkup.so/v1"
+   645	RETRY_STATUS = {429, 500, 502, 503, 504}
+   646	
+   647	
+   648	class LinkupError(RuntimeError):
+   649	    pass
+   650	
+   651	
+   652	@dataclass(frozen=True)
+   653	class SearchResult:
+   654	    hits: list[Hit]
+   655	    ms: int
+   656	
+   657	
+   658	@dataclass(frozen=True)
+   659	class FetchResult:
+   660	    text: str
+   661	    ms: int
+   662	    render_js: bool
+   663	
+   664	
+   665	class LinkupClient:
+   666	    def __init__(self, api_key: str | None = None, timeout: float = 45.0, retries: int = 2,
+   667	                 base_url: str = BASE_URL, transport: httpx.AsyncBaseTransport | None = None):
+   668	        key = api_key or os.environ.get("LINKUP_API_KEY")
+   669	        if not key:
+   670	            raise LinkupError("LINKUP_API_KEY is not set")
+   671	        self.retries = retries
+   672	        self._http = httpx.AsyncClient(
+   673	            base_url=base_url, timeout=timeout, transport=transport,
+   674	            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+   675	        )
+   676	
+   677	    async def aclose(self) -> None:
+   678	        await self._http.aclose()
+   679	
+   680	    async def __aenter__(self) -> LinkupClient:
+   681	        return self
+   682	
+   683	    async def __aexit__(self, *exc) -> None:
+   684	        await self.aclose()
+   685	
+   686	    async def _post(self, path: str, body: dict) -> dict:
+   687	        last: Exception | None = None
+   688	        for attempt in range(self.retries + 1):
+   689	            try:
+   690	                r = await self._http.post(path, json=body)
+   691	            except (httpx.TimeoutException, httpx.TransportError) as e:
+   692	                last = e
+   693	            else:
+   694	                if r.status_code < 400:
+   695	                    return r.json()
+   696	                last = LinkupError(f"{path} HTTP {r.status_code}: {r.text[:300]}")
+   697	                if r.status_code not in RETRY_STATUS:
+   698	                    raise last
+   699	            if attempt < self.retries:
+   700	                await asyncio.sleep(0.5 * 2 ** attempt)
+   701	        raise LinkupError(f"{path} failed after {self.retries + 1} tries: {last!r}") from last
+   702	
+   703	    async def search(self, query: str, depth: str = "standard", *, max_results: int = 8,
+   704	                     from_date: str | None = None, to_date: str | None = None,
+   705	                     include_domains: list[str] | None = None,
+   706	                     exclude_domains: list[str] | None = None) -> SearchResult:
+   707	        body: dict = {"q": query, "depth": depth, "outputType": "searchResults", "maxResults": max_results}
+   708	        if from_date:
+   709	            body["fromDate"] = from_date
+   710	        if to_date:
+   711	            body["toDate"] = to_date
+   712	        if include_domains:
+   713	            body["includeDomains"] = include_domains
+   714	        if exclude_domains:
+   715	            body["excludeDomains"] = exclude_domains
+   716	        t0 = time.perf_counter()
+   717	        data = await self._post("/search", body)
+   718	        ms = int((time.perf_counter() - t0) * 1000)
+   719	        hits = []
+   720	        for x in data.get("results") or []:
+   721	            url = x.get("url")
+   722	            if not url:
+   723	                continue
+   724	            hits.append(Hit(url=url, title=x.get("name") or "", snippet=x.get("content") or "",
+   725	                            published_at=x.get("publishedAt") or x.get("published_at")))
+   726	        return SearchResult(hits=hits[:max_results], ms=ms)
+   727	
+   728	    async def fetch(self, url: str, render_js: bool = False) -> FetchResult:
+   729	        t0 = time.perf_counter()
+   730	        data = await self._post("/fetch", {"url": url, "renderJs": render_js})
+   731	        ms = int((time.perf_counter() - t0) * 1000)
+   732	        return FetchResult(text=data.get("markdown") or "", ms=ms, render_js=render_js)

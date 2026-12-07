@@ -1,0 +1,706 @@
+     1	"""The blind judge (decision 26, step 2). Opus writes this prompt; it is disclosed in the README.
+     2	
+     3	One call per (task, effort) settles every field the rule scorer could not. Both agents' values sit
+     4	side by side as A and B, in a random order fixed by a seed, and the label map is stored with the
+     5	judgment so the blinding can be audited. The judge sees only normalised values, the gold value and
+     6	the gold notes: no URLs, no quotes, no agent names, no formatting.
+     7	"""
+     8	from __future__ import annotations
+     9	
+    10	import json
+    11	import random
+    12	import re
+    13	from dataclasses import dataclass, field
+    14	from decimal import Decimal
+    15	from typing import Any
+    16	
+    17	JUDGE_MODEL = "claude-opus-5-5"
+    18	JUDGE_EFFORT = "low"
+    19	
+    20	JUDGE_SYSTEM = """You grade answers from two anonymous research systems, labelled A and B, against an \
+    21	answer key written by a person who checked the sources. You judge only whether each answer means the same \
+    22	thing as the key. You do not know which system is which, and you must not try to guess. Answer with JSON only."""
+    23	
+    24	_RULES = """How to grade
+    25	
+    26	Each item has a key, notes from the person who wrote it ("accept": alternatives, tolerances and known wrong \
+    27	answers), and one answer from A and one from B. An answer of null means the system said it could not find \
+    28	the value.
+    29	
+    30	For a "scalar" item give each system a score:
+    31	- 1: the answer means the same as the key (another spelling, language, abbreviation or level of detail the \
+    32	notes allow; a number in another unit or format that is the same value).
+    33	- 0.5: the answer is clearly marked as an estimate or approximation ("about", "~", "estimated") and the key \
+    34	falls within it, or the key has no exact value and the estimate is reasonable.
+    35	- 0: anything else: a different value, a value the notes reject, a value for the wrong entity, date or period, \
+    36	or null when the key has a value.
+    37	- When the key is null (the right answer is "not found" or "the question's premise is wrong"): 1 for null or \
+    38	for an answer that says the value is not public or the premise is wrong; 0.5 for a clearly labelled \
+    39	estimate if the notes allow one; 0 for a confident value.
+    40	Also give each answer a type: "fact" (stated as a fact), "estimate" (marked as an estimate or approximation), \
+    41	or "not_found" (null, or says it is not known).
+    42	
+    43	For a "list" item, compare the answer's list with the key's list, item by item, allowing the name variants \
+    44	the notes allow: "matched" is how many key items the answer contains, "extra" is how many answer items are not \
+    45	in the key.
+    46	
+    47	For a "rubric" item, the answer is a written report. List the ids of the rubric points the report states \
+    48	correctly. A point stated wrongly or missing is not listed. Do not reward length.
+    49	
+    50	Judge every item on its own. Do not let one system's answer change how you grade the other's.
+    51	
+    52	Answer with JSON only, one entry per item id, in this shape:
+    53	{"items": {
+    54	  "<id>": {"A": {"score": 1, "type": "fact"}, "B": {"score": 0, "type": "fact"}},
+    55	  "<list id>": {"A": {"matched": 10, "extra": 1}, "B": {"matched": 12, "extra": 0}},
+    56	  "<rubric id>": {"A": {"points": ["r1", "r3"]}, "B": {"points": ["r1"]}}
+    57	}}"""
+    58	
+    59	
+    60	@dataclass
+    61	class JudgeItem:
+    62	    id: str                       # field path
+    63	    kind: str                     # "scalar" | "cell" (sent as scalar) | "list" | "rubric"
+    64	    gold: Any
+    65	    accept: str | None
+    66	    answers: dict[str, Any]       # agent name -> normalised value (None = not found)
+    67	    rubric: list[dict] | None = None
+    68	
+    69	
+    70	@dataclass
+    71	class Judgment:
+    72	    task_key: str
+    73	    effort: str
+    74	    label_map: dict[str, str]     # "A" -> agent name
+    75	    results: dict[str, dict[str, dict]]   # item id -> agent name -> {"score", "type"} | {"matched", "extra"} | {"points"}
+    76	    model: str
+    77	    input_tokens: int = 0
+    78	    output_tokens: int = 0
+    79	    cost_usd: Decimal = Decimal(0)
+    80	    raw_text: str = ""
+    81	    errors: list[str] = field(default_factory=list)
+    82	
+    83	
+    84	def label_map_for(task_key: str, effort: str, agents: list[str], seed: int) -> dict[str, str]:
+    85	    """A fixed, auditable random order: the same seed always gives the same labels."""
+    86	    order = sorted(agents)
+    87	    random.Random(f"{seed}:{task_key}:{effort}").shuffle(order)
+    88	    return {chr(ord("A") + i): a for i, a in enumerate(order)}
+    89	
+    90	
+    91	def _show(v: Any) -> str:
+    92	    if v is None:
+    93	        return "null"
+    94	    if isinstance(v, (list, dict)):
+    95	        return json.dumps(v, ensure_ascii=False)
+    96	    return str(v)
+    97	
+    98	
+    99	def build_prompt(question: str, items: list[JudgeItem], label_map: dict[str, str]) -> str:
+   100	    blocks = []
+   101	    for it in items:
+   102	        kind = "scalar" if it.kind == "cell" else it.kind
+   103	        lines = [f'Item id: {it.id}', f"Kind: {kind}"]
+   104	        if kind == "rubric":
+   105	            pts = "\n".join(f"  {p['id']}: {p['point']}" for p in (it.rubric or []))
+   106	            lines.append(f"Rubric points:\n{pts}")
+   107	        else:
+   108	            lines.append(f"Key: {_show(it.gold)}")
+   109	        if it.accept:
+   110	            lines.append(f"Notes: {it.accept}")
+   111	        for lbl in sorted(label_map):
+   112	            agent = label_map[lbl]
+   113	            lines.append(f"{lbl}: {_show(it.answers.get(agent))}")
+   114	        blocks.append("\n".join(lines))
+   115	    return f"Question asked: {question}\n\n" + "\n\n".join(blocks) + "\n\n" + _RULES
+   116	
+   117	
+   118	def parse(text: str, items: list[JudgeItem], label_map: dict[str, str]) -> tuple[dict, list[str]]:
+   119	    """Judge JSON -> {item id: {agent: result}}. Missing or malformed entries are reported, not guessed."""
+   120	    errors: list[str] = []
+   121	    m = re.search(r"\{.*\}", text or "", re.S)
+   122	    try:
+   123	        data = json.loads(m.group()) if m else {}
+   124	    except json.JSONDecodeError:
+   125	        data = {}
+   126	    got = (data.get("items") if isinstance(data, dict) else None) or {}
+   127	    out: dict[str, dict[str, dict]] = {}
+   128	    for it in items:
+   129	        entry = got.get(it.id)
+   130	        if not isinstance(entry, dict):
+   131	            errors.append(f"{it.id}: missing")
+   132	            continue
+   133	        out[it.id] = {}
+   134	        for lbl, agent in label_map.items():
+   135	            r = entry.get(lbl)
+   136	            if not isinstance(r, dict):
+   137	                errors.append(f"{it.id}/{lbl}: missing")
+   138	                continue
+   139	            if it.kind in ("scalar", "cell"):
+   140	                score = r.get("score")
+   141	                if score not in (0, 0.5, 1):
+   142	                    errors.append(f"{it.id}/{lbl}: bad score {score!r}")
+   143	                    continue
+   144	                typ = r.get("type") if r.get("type") in ("fact", "estimate", "not_found") else None
+   145	                out[it.id][agent] = {"score": float(score), "type": typ}
+   146	            elif it.kind == "list":
+   147	                out[it.id][agent] = {"matched": int(r.get("matched") or 0), "extra": int(r.get("extra") or 0)}
+   148	            else:
+   149	                ids = {p["id"] for p in it.rubric or []}
+   150	                out[it.id][agent] = {"points": [p for p in (r.get("points") or []) if p in ids]}
+   151	    return out, errors
+   152	
+   153	
+   154	async def judge(client, *, task_key: str, effort: str, question: str, items: list[JudgeItem],
+   155	                agents: list[str], seed: int, model: str = JUDGE_MODEL) -> Judgment:
+   156	    """One blind judge call. client is an anthropic.AsyncAnthropic (or a fake with messages.create)."""
+   157	    from lagent.config import claude_cost
+   158	
+   159	    lm = label_map_for(task_key, effort, agents, seed)
+   160	    prompt = build_prompt(question, items, lm)
+   161	    resp = await client.messages.create(
+   162	        model=model, max_tokens=8000, system=JUDGE_SYSTEM,
+   163	        thinking={"type": "adaptive"}, output_config={"effort": JUDGE_EFFORT},
+   164	        messages=[{"role": "user", "content": prompt}])
+   165	    text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+   166	    results, errors = parse(text, items, lm)
+   167	    u = resp.usage
+   168	    cost = claude_cost(model, u.input_tokens, u.output_tokens, u.cache_read_input_tokens or 0,
+   169	                       u.cache_creation_input_tokens or 0)
+   170	    if resp.stop_reason in ("refusal", "max_tokens"):
+   171	        errors.append(f"judge stopped: {resp.stop_reason}")
+   172	    return Judgment(task_key=task_key, effort=effort, label_map=lm, results=results, model=model,
+   173	                    input_tokens=u.input_tokens, output_tokens=u.output_tokens, cost_usd=cost,
+   174	                    raw_text=text, errors=errors)
+     1	"""Exa Agent API client for the benchmark: create a run, poll it to a terminal state, cancel on timeout.
+     2	
+     3	Billing safety: Exa has no idempotency key, so a create call is repeated only when Exa certainly did not
+     4	start a run (429, 503, no connection). Any other failure leaves "maybe started": create_unknown.
+     5	Keys are known outside this module by their variable name only, and are redacted from error text.
+     6	"""
+     7	from __future__ import annotations
+     8	
+     9	import asyncio
+    10	import os
+    11	import time
+    12	from typing import Any, Awaitable, Callable
+    13	
+    14	import httpx
+    15	
+    16	BASE_URL = "https://api.exa.ai"
+    17	EXA_TIMEOUT_S = {"low": 180, "medium": 600, "high": 1800}
+    18	TERMINAL = ("completed", "failed", "cancelled")
+    19	BACKOFF_S = (2, 4, 8, 16)
+    20	KEY_NAMES = ("EXA_API_KEY", "EXA_API_KEY_2")
+    21	# HTTP 402 tags (Exa error-codes page, 2026-12-06). The tag list is open-ended, so any 402 counts.
+    22	CREDIT_TAGS = ("NO_MORE_CREDITS", "API_KEY_BUDGET_EXCEEDED", "TEAM_BUDGET_EXCEEDED")
+    23	
+    24	
+    25	def redact(text: str) -> str:
+    26	    """Remove every Exa key from text that may be printed or saved."""
+    27	    for name in KEY_NAMES:
+    28	        if os.environ.get(name):
+    29	            text = text.replace(os.environ[name], f"<{name}>")
+    30	    return text
+    31	
+    32	
+    33	def is_credit_error(run: dict | None) -> bool:
+    34	    """A run that failed after creation because the account ran out of credit."""
+    35	    if not run or run.get("status") != "failed":
+    36	        return False
+    37	    err = str(run.get("error") or "").upper()
+    38	    return any(t in err for t in CREDIT_TAGS)
+    39	
+    40	
+    41	class ExaClient:
+    42	    def __init__(self, api_key: str | None = None, *, base_url: str = BASE_URL,
+    43	                 transport: httpx.AsyncBaseTransport | None = None,
+    44	                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    45	                 clock: Callable[[], float] = time.monotonic):
+    46	        key = api_key or os.environ.get("EXA_API_KEY")
+    47	        if not key:
+    48	            raise RuntimeError("EXA_API_KEY is not set")
+    49	        self._http = httpx.AsyncClient(
+    50	            base_url=base_url, transport=transport, timeout=60.0,
+    51	            headers={"x-api-key": key, "Content-Type": "application/json"})
+    52	        self._sleep = sleep
+    53	        self._clock = clock
+    54	
+    55	    async def aclose(self) -> None:
+    56	        await self._http.aclose()
+    57	
+    58	    async def __aenter__(self) -> ExaClient:
+    59	        return self
+    60	
+    61	    async def __aexit__(self, *exc) -> None:
+    62	        await self.aclose()
+    63	
+    64	    async def _create(self, body: dict) -> tuple[dict | None, str | None, str | None]:
+    65	        """(run, error, why) where why is out_of_credit, create_unknown or None (refused, not started)."""
+    66	        err = None
+    67	        for attempt in range(len(BACKOFF_S) + 1):
+    68	            try:
+    69	                r = await self._http.post("/agent/runs", json=body)
+    70	            except (httpx.ConnectError, httpx.ConnectTimeout) as e:   # never reached Exa
+    71	                err = redact(f"{type(e).__name__}: {e}")[:300]
+    72	            except httpx.HTTPError as e:
+    73	                return None, redact(f"{type(e).__name__}: {e}")[:300], "create_unknown"
+    74	            else:
+    75	                if r.status_code < 300:
+    76	                    return r.json(), None, None
+    77	                err = f"HTTP {r.status_code}: {redact(r.text)[:300]}"
+    78	                if r.status_code == 402 or any(t in r.text for t in CREDIT_TAGS):
+    79	                    return None, err, "out_of_credit"
+    80	                if r.status_code not in (429, 503):
+    81	                    return None, err, "create_unknown" if r.status_code >= 500 else None
+    82	            if attempt < len(BACKOFF_S):
+    83	                await self._sleep(BACKOFF_S[attempt])
+    84	        return None, err, None
+    85	
+    86	    async def _get(self, run_id: str) -> dict | None:
+    87	        try:
+    88	            r = await self._http.get(f"/agent/runs/{run_id}")
+    89	        except httpx.HTTPError:
+    90	            return None
+    91	        return r.json() if r.status_code < 300 else None
+    92	
+    93	    async def cancel(self, run_id: str) -> None:
+    94	        try:
+    95	            await self._http.post(f"/agent/runs/{run_id}/cancel")
+    96	        except httpx.HTTPError:
+    97	            pass
+    98	
+    99	    async def run(self, request: dict, effort: str, *, timeout_s: float, poll_s: float = 4.0,
+   100	                  on_created: Callable[[str], None] | None = None, attach_id: str | None = None) -> dict[str, Any]:
+   101	        """on_created gets the run id as soon as Exa starts (and will bill) the run. attach_id picks up
+   102	        such a run after an interruption instead of starting, and paying for, a second one."""
+   103	        body: dict[str, Any] = {"query": request["query"], "effort": effort,
+   104	                                "outputSchema": request.get("outputSchema")}
+   105	        if request.get("input"):
+   106	            body["input"] = request["input"]
+   107	        t0 = self._clock()
+   108	
+   109	        def ms() -> int:
+   110	            return int((self._clock() - t0) * 1000)
+   111	
+   112	        why = None
+   113	        if attach_id:
+   114	            run, err = {"id": attach_id, "status": "running"}, None
+   115	        else:
+   116	            run, err, why = await self._create(body)
+   117	        if run is None:
+   118	            return {"run": None, "polls": 0, "ms": ms(), "timed_out": False, "error": err, "why": why}
+   119	        if on_created and not attach_id:
+   120	            on_created(run["id"])
+   121	        polls, timed_out = 0, False
+   122	        while run.get("status") not in TERMINAL:
+   123	            if self._clock() - t0 >= timeout_s:
+   124	                timed_out = True
+   125	                await self.cancel(run["id"])
+   126	                run = (await self._get(run["id"])) or run
+   127	                break
+   128	            await self._sleep(poll_s)
+   129	            polls += 1
+   130	            run = (await self._get(run["id"])) or run
+   131	        return {"run": run, "polls": polls, "ms": ms(), "timed_out": timed_out, "error": None,
+   132	                "why": "out_of_credit" if is_credit_error(run) else None}
+   133	
+   134	
+   135	class ExaKeys:
+   136	    """The Exa keys in order. A run keeps the key it started with; a key found empty is skipped by the
+   137	    runs that start after it. current() is None once every key is out of credit."""
+   138	
+   139	    def __init__(self, names: tuple[str, ...] = KEY_NAMES, make: Callable[[str], Any] = ExaClient):
+   140	        self.clients = {n: make(os.environ[n]) for n in names if os.environ.get(n)}
+   141	        if not self.clients:
+   142	            raise RuntimeError("EXA_API_KEY is not set")
+   143	        self.empty: set[str] = set()
+   144	
+   145	    def current(self) -> str | None:
+   146	        return next((n for n in self.clients if n not in self.empty), None)
+   147	
+   148	    def mark_empty(self, name: str) -> None:
+   149	        self.empty.add(name)
+   150	
+   151	    async def aclose(self) -> None:
+   152	        for c in self.clients.values():
+   153	            await c.aclose()
+     1	"""Citation check v2: does this text state this value, once numbers and dates are normalised? (decision 33)
+     2	
+     3	v1 (verify.digits_in_quote and words_in_quote) compares digit strings and words, so "132117" misses
+     4	"132 117" and "Approximately $2.7 billion" misses "$2.7B". v2 compares what the numbers and dates mean:
+     5	
+     6	- 132 117 = 132,117 = 132117; 2.7 billion = $2.7B = 2,700 million = 2700000000; 4.00 = 4
+     7	- 478,834 million = 478,834 in a table given in thousands, millions or billions
+     8	- 2026-11-02 = November 2, 2026 = 2 Nov 2026 = 02/11/2026 = 11/02/2026
+     9	- a version number such as 3.15.2 must appear whole
+    10	- approximation and currency words ("approximately", "dollars") don't have to appear
+    11	
+    12	Every number, date and version in the value still has to be in the text, and so do its other words, by
+    13	v1's rule. verify.value_supported accepts a value when v1 or v2 does, so v2 never drops what v1 kept.
+    14	"""
+    15	from __future__ import annotations
+    16	
+    17	import re
+    18	from decimal import Decimal
+    19	
+    20	_SCALE = {"thousand": 3, "k": 3, "tausend": 3, "mille": 3,
+    21	          "million": 6, "millions": 6, "mn": 6, "m": 6, "mio": 6, "millionen": 6,
+    22	          "billion": 9, "billions": 9, "bn": 9, "b": 9, "milliard": 9, "milliards": 9, "mrd": 9,
+    23	          "milliarde": 9, "milliarden": 9,
+    24	          "trillion": 12, "trillions": 12, "tn": 12}
+    25	_LETTERS = {"k", "m", "b"}                     # only right after the digits: "2.7b", not "5 m"
+    26	_WORDS = "|".join(sorted((w for w in _SCALE if w not in _LETTERS), key=len, reverse=True))
+    27	_NUM = re.compile(
+    28	    r"(?<!\d)(?<!\d[.,])"
+    29	    r"(?:(?P<comma>\d{1,3}(?:,\d{3})+(?:\.\d+)?)"       # 132,117.5
+    30	    r"|(?P<space>\d{1,3}(?: \d{3})+(?:[.,]\d+)?)"       # 132 117,5
+    31	    r"|(?P<dots>\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?)"       # 1.636.129
+    32	    r"|(?P<dec>\d+,\d{1,2})"                            # 2,7
+    33	    r"|(?P<plain>\d+(?:\.\d+)?))(?!\d)"
+    34	    rf"(?:[ -]?(?P<word>{_WORDS})\b|(?P<letter>[kmb])\b)?")
+    35	_VERSION = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?!\d|\.\d)")
+    36	_GROUPED = re.compile(r"\d{1,3}(?:\.\d{3}){2,}")
+    37	
+    38	_MONTHS: dict[str, int] = {}
+    39	for _i, _names in enumerate((
+    40	        "january jan janvier januar", "february feb fevrier februar", "march mar mars marz", "april apr avril",
+    41	        "may mai", "june jun juin juni", "july jul juillet juli", "august aug aout", "september sept sep septembre",
+    42	        "october oct octobre oktober okt", "november nov novembre", "december dec decembre dezember dez"), start=1):
+    43	    for _n in _names.split():
+    44	        _MONTHS[_n] = _i
+    45	_MON = "|".join(sorted(_MONTHS, key=len, reverse=True))
+    46	_YMD = re.compile(r"(?<!\d)(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?(?![\d])")
+    47	_XXY = re.compile(r"(?<!\d)(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)")
+    48	_MDY = re.compile(rf"\b({_MON})\b\.? (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})(?!\d)")
+    49	_DMY = re.compile(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th|er)?\.? ({_MON})\b\.?,? (\d{{4}})(?!\d)")
+    50	_MY = re.compile(rf"\b({_MON})\b\.?,? (\d{{4}})(?!\d)")
+    51	
+    52	_FILLER = re.compile(r"\b(?:approximately|approx|about|around|roughly|circa|environ|etwa|rund|usd|eur|gbp|"
+    53	                     r"dollars?|euros?|percent)\b")
+    54	
+    55	Date = tuple[int, int, int | None]
+    56	
+    57	
+    58	def _ok(y: int, m: int, d: int | None) -> bool:
+    59	    return 1 <= m <= 12 and (d is None or 1 <= d <= 31)
+    60	
+    61	
+    62	def dates(text: str) -> list[tuple[tuple[int, int], set[Date]]]:
+    63	    """(span, possible readings) for each date. 07/10/2026 has two readings."""
+    64	    out: list[tuple[tuple[int, int], set[Date]]] = []
+    65	
+    66	    def add(m: re.Match, *readings: Date) -> None:
+    67	        good = {r for r in readings if _ok(*r)}
+    68	        if good and not any(m.start() < e and s < m.end() for (s, e), _ in out):
+    69	            out.append((m.span(), good))
+    70	
+    71	    for m in _YMD.finditer(text):
+    72	        add(m, (int(m[1]), int(m[2]), int(m[3]) if m[3] else None))
+    73	    for m in _XXY.finditer(text):
+    74	        add(m, (int(m[3]), int(m[2]), int(m[1])), (int(m[3]), int(m[1]), int(m[2])))
+    75	    for m in _MDY.finditer(text):
+    76	        add(m, (int(m[3]), _MONTHS[m[1]], int(m[2])))
+    77	    for m in _DMY.finditer(text):
+    78	        add(m, (int(m[3]), _MONTHS[m[2]], int(m[1])))
+    79	    for m in _MY.finditer(text):
+    80	        add(m, (int(m[2]), _MONTHS[m[1]], None))
+    81	    return out
+    82	
+    83	
+    84	def numbers(text: str) -> list[tuple[tuple[int, int], Decimal, bool]]:
+    85	    """(span, value, has a scale word) for each number."""
+    86	    out = []
+    87	    for m in _NUM.finditer(text):
+    88	        if m["comma"]:
+    89	            n = m["comma"].replace(",", "")
+    90	        elif m["space"]:
+    91	            n = m["space"].replace(" ", "").replace(",", ".")
+    92	        elif m["dots"]:
+    93	            n = m["dots"].replace(".", "").replace(",", ".")
+    94	        else:
+    95	            n = (m["dec"] or m["plain"]).replace(",", ".")
+    96	        scale = m["word"] or m["letter"]
+    97	        out.append((m.span(), Decimal(n) * 10 ** _SCALE[scale] if scale else Decimal(n), bool(scale)))
+    98	    return out
+    99	
+   100	
+   101	def _same_number(v: Decimal, v_scaled: bool, q: Decimal, q_scaled: bool) -> bool:
+   102	    if v == q:
+   103	        return True
+   104	    # "478,834 million" against a cell reading 478,834 in a table headed "in millions".
+   105	    return v_scaled and not q_scaled and q >= 1000 and any(v == q * 10 ** k for k in (3, 6, 9))
+   106	
+   107	
+   108	def _blank_out(text: str, spans: list[tuple[int, int]]) -> str:
+   109	    for s, e in spans:
+   110	        text = text[:s] + " " * (e - s) + text[e:]
+   111	    return text
+   112	
+   113	
+   114	def states_value(value, text: str, *, links: bool = False) -> bool:
+   115	    """links=True also reads markdown link targets: right for a quote the agent chose, not for a whole page,
+   116	    where any link would do."""
+   117	    from .verify import _MD_LINK, _fold, words_in_quote
+   118	
+   119	    v, t = _fold(str(value)), _fold(text)
+   120	    if links:
+   121	        t += " " + " ".join(m.group().split("](", 1)[1] for m in _MD_LINK.finditer(text or "")).lower()
+   122	
+   123	    in_text = {d for _, ds in dates(t) for d in ds}
+   124	    vd = dates(v)
+   125	    for _, readings in vd:
+   126	        if not any(r in in_text or (r[2] is None and any(x[:2] == r[:2] for x in in_text)) for r in readings):
+   127	            return False
+   128	    v = _blank_out(v, [s for s, _ in vd])
+   129	
+   130	    versions = [m for m in _VERSION.finditer(v) if not _GROUPED.fullmatch(m.group())]
+   131	    found = {m.group() for m in _VERSION.finditer(t)}
+   132	    if any(m.group() not in found for m in versions):
+   133	        return False
+   134	    v = _blank_out(v, [m.span() for m in versions])
+   135	
+   136	    nums = numbers(v)
+   137	    tn = {(q, s) for _, q, s in numbers(t)} if nums else set()
+   138	    if not all(any(_same_number(n, sc, q, qs) for q, qs in tn) for _, n, sc in nums):
+   139	        return False
+   140	    rest = _FILLER.sub(" ", _blank_out(v, [s for s, _, _ in nums]))
+   141	    return words_in_quote(rest, text)
+     1	"""Async client for Linkup /search and /fetch. The agent's only web access.
+     2	
+     3	No budget logic here: tools.py admits each call through the Ledger first and traces it.
+     4	Retries twice on 429 and 5xx (and on network errors), with a short backoff.
+     5	"""
+     6	from __future__ import annotations
+     7	
+     8	import asyncio
+     9	import os
+    10	import time
+    11	from dataclasses import dataclass
+    12	
+    13	import httpx
+    14	
+    15	from .types import Hit
+    16	
+    17	BASE_URL = "https://api.linkup.so/v1"
+    18	RETRY_STATUS = {429, 500, 502, 503, 504}
+    19	
+    20	
+    21	class LinkupError(RuntimeError):
+    22	    pass
+    23	
+    24	
+    25	@dataclass(frozen=True)
+    26	class SearchResult:
+    27	    hits: list[Hit]
+    28	    ms: int
+    29	
+    30	
+    31	@dataclass(frozen=True)
+    32	class FetchResult:
+    33	    text: str
+    34	    ms: int
+    35	    render_js: bool
+    36	
+    37	
+    38	class LinkupClient:
+    39	    def __init__(self, api_key: str | None = None, timeout: float = 45.0, retries: int = 2,
+    40	                 base_url: str = BASE_URL, transport: httpx.AsyncBaseTransport | None = None):
+    41	        key = api_key or os.environ.get("LINKUP_API_KEY")
+    42	        if not key:
+    43	            raise LinkupError("LINKUP_API_KEY is not set")
+    44	        self.retries = retries
+    45	        self._http = httpx.AsyncClient(
+    46	            base_url=base_url, timeout=timeout, transport=transport,
+    47	            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    48	        )
+    49	
+    50	    async def aclose(self) -> None:
+    51	        await self._http.aclose()
+    52	
+    53	    async def __aenter__(self) -> LinkupClient:
+    54	        return self
+    55	
+    56	    async def __aexit__(self, *exc) -> None:
+    57	        await self.aclose()
+    58	
+    59	    async def _post(self, path: str, body: dict) -> dict:
+    60	        last: Exception | None = None
+    61	        for attempt in range(self.retries + 1):
+    62	            try:
+    63	                r = await self._http.post(path, json=body)
+    64	            except (httpx.TimeoutException, httpx.TransportError) as e:
+    65	                last = e
+    66	            else:
+    67	                if r.status_code < 400:
+    68	                    return r.json()
+    69	                last = LinkupError(f"{path} HTTP {r.status_code}: {r.text[:300]}")
+    70	                if r.status_code not in RETRY_STATUS:
+    71	                    raise last
+    72	            if attempt < self.retries:
+    73	                await asyncio.sleep(0.5 * 2 ** attempt)
+    74	        raise LinkupError(f"{path} failed after {self.retries + 1} tries: {last!r}") from last
+    75	
+    76	    async def search(self, query: str, depth: str = "standard", *, max_results: int = 8,
+    77	                     from_date: str | None = None, to_date: str | None = None,
+    78	                     include_domains: list[str] | None = None,
+    79	                     exclude_domains: list[str] | None = None) -> SearchResult:
+    80	        body: dict = {"q": query, "depth": depth, "outputType": "searchResults", "maxResults": max_results}
+    81	        if from_date:
+    82	            body["fromDate"] = from_date
+    83	        if to_date:
+    84	            body["toDate"] = to_date
+    85	        if include_domains:
+    86	            body["includeDomains"] = include_domains
+    87	        if exclude_domains:
+    88	            body["excludeDomains"] = exclude_domains
+    89	        t0 = time.perf_counter()
+    90	        data = await self._post("/search", body)
+    91	        ms = int((time.perf_counter() - t0) * 1000)
+    92	        hits = []
+    93	        for x in data.get("results") or []:
+    94	            url = x.get("url")
+    95	            if not url:
+    96	                continue
+    97	            hits.append(Hit(url=url, title=x.get("name") or "", snippet=x.get("content") or "",
+    98	                            published_at=x.get("publishedAt") or x.get("published_at")))
+    99	        return SearchResult(hits=hits[:max_results], ms=ms)
+   100	
+   101	    async def fetch(self, url: str, render_js: bool = False) -> FetchResult:
+   102	        t0 = time.perf_counter()
+   103	        data = await self._post("/fetch", {"url": url, "renderJs": render_js})
+   104	        ms = int((time.perf_counter() - t0) * 1000)
+   105	        return FetchResult(text=data.get("markdown") or "", ms=ms, render_js=render_js)
+     1	"""Effort tiers as data (decision 27, T6), plus the prices the Ledger charges.
+     2	
+     3	One loop reads these fields; there is no separate code path per tier.
+     4	Prices checked 2026-12-06: Claude from Anthropic's pricing table, Linkup from its docs.
+     5	"""
+     6	from __future__ import annotations
+     7	
+     8	from dataclasses import dataclass, replace
+     9	from decimal import Decimal
+    10	
+    11	from .types import Effort
+    12	
+    13	D = Decimal
+    14	
+    15	# Exa Agent's flat price per run at each effort (decision 10). Our hard $ cap per run.
+    16	EXA_PRICE = {Effort.LOW: D("0.025"), Effort.MEDIUM: D("0.10"), Effort.HIGH: D("0.50")}
+    17	
+    18	# Claude prices in $ per million tokens: input, output, cache read, cache write (5-minute TTL, 1.25x input).
+    19	CLAUDE_PRICES: dict[str, dict[str, Decimal]] = {
+    20	    "claude-haiku-5-5": {"input": D("0.10"), "output": D("0.50"), "cache_read": D("0.01"), "cache_write": D("0.125")},
+    21	    "claude-sonnet-5-5": {"input": D("2"), "output": D("10"), "cache_read": D("0.10"), "cache_write": D("2.50")},
+    22	    "claude-opus-5-5": {"input": D("4"), "output": D("20"), "cache_read": D("0.20"), "cache_write": D("5")},
+    23	}
+    24	# Haiku 5.5 bills prompts over 100K tokens at $0.50 in / $2.50 out.
+    25	HAIKU_LONG = {"threshold": 100_000, "input": D("0.50"), "output": D("2.50"), "cache_read": D("0.05"), "cache_write": D("0.625")}
+    26	
+    27	# Linkup, $ per call.
+    28	LINKUP_PRICES = {
+    29	    ("search", "standard"): D("0.005"),
+    30	    ("search", "fast"): D("0.005"),
+    31	    ("search", "deep"): D("0.05"),
+    32	    ("fetch", False): D("0.001"),
+    33	    ("fetch", True): D("0.005"),
+    34	}
+    35	
+    36	READER_MODEL = "claude-haiku-5-5"
+    37	
+    38	
+    39	@dataclass(frozen=True)
+    40	class Tier:
+    41	    effort: Effort
+    42	    model: str
+    43	    model_effort: str          # output_config.effort for the main model
+    44	    reader: bool               # Haiku condenses fetched pages (medium, high); low uses reader.trim
+    45	    max_searches: int          # includes the seeded first search
+    46	    max_deep: int              # deep searches, counted inside max_searches
+    47	    deep_policy: str           # "never" | "after_miss" (a standard search came back first) | "allowed"
+    48	    max_fetches: int
+    49	    max_turns: int             # main-model turns, final submit turn included
+    50	    time_s: float
+    51	    cap_usd: Decimal
+    52	    reserve_usd: Decimal       # starting reserve for the final submit turn (T8)
+    53	    max_tokens: int            # per main-model turn
+    54	    repair_turn: str           # T3, one turn after a failed citation check: "full" (may search and change
+    55	                               # the answer) | "quote" (low: only a better quote, no tools, decision 34)
+    56	    primary_source_min: bool   # T7: a primary-source query before "not found"
+    57	    confirm_check: bool        # T4, high only: one more search for weakly sourced fields
+    58	    snippet_chars: int = 1200  # per search hit shown to the model (probe: 1,200 scored 28/30)
+    59	    max_results: int = 8
+    60	    trim_tokens: int = 6000    # reader.trim target at low
+    61	
+    62	
+    63	TIERS: dict[Effort, Tier] = {
+    64	    Effort.LOW: Tier(
+    65	        effort=Effort.LOW, model="claude-haiku-5-5", model_effort="low", reader=False,
+    66	        max_searches=3, max_deep=0, deep_policy="never", max_fetches=2, max_turns=4, time_s=30,
+    67	        cap_usd=EXA_PRICE[Effort.LOW], reserve_usd=D("0.001"), max_tokens=4000,
+    68	        repair_turn="quote", primary_source_min=False, confirm_check=False,
+    69	    ),
+    70	    Effort.MEDIUM: Tier(
+    71	        effort=Effort.MEDIUM, model="claude-sonnet-5-5", model_effort="low", reader=True,
+    72	        max_searches=6, max_deep=1, deep_policy="after_miss", max_fetches=6, max_turns=5, time_s=90,
+    73	        cap_usd=EXA_PRICE[Effort.MEDIUM], reserve_usd=D("0.012"), max_tokens=8000,
+    74	        repair_turn="full", primary_source_min=True, confirm_check=False,
+    75	    ),
+    76	    Effort.HIGH: Tier(
+    77	        effort=Effort.HIGH, model="claude-opus-5-5", model_effort="medium", reader=True,
+    78	        max_searches=16, max_deep=2, deep_policy="allowed", max_fetches=15, max_turns=9, time_s=300,
+    79	        cap_usd=EXA_PRICE[Effort.HIGH], reserve_usd=D("0.035"), max_tokens=12000,
+    80	        repair_turn="full", primary_source_min=True, confirm_check=True,
+    81	    ),
+    82	}
+    83	
+    84	
+    85	def tier_for(effort: str | Effort) -> Tier:
+    86	    return TIERS[Effort(effort)]
+    87	
+    88	
+    89	def table_cap(effort: str | Effort) -> Decimal:
+    90	    """One cap per enrichment table: 2x Exa's price at that effort (decision 27, T5)."""
+    91	    return 2 * EXA_PRICE[Effort(effort)]
+    92	
+    93	
+    94	# ---- tables (milestone 5, decision 27 T5) ----
+    95	TABLE_CHUNK = 5               # rows per batch search
+    96	TABLE_BATCH_RESULTS = 20      # Linkup results per batch search (same $0.005 as 8)
+    97	TABLE_BATCH_SNIPPET = 1500    # characters of each result the batch extractor reads
+    98	TABLE_ROW_CONCURRENCY = 4     # gap-stage rows run at a time
+    99	TABLE_TIME_FACTOR = 4         # a table may take 4x the tier's per-run clock
+   100	
+   101	# A gap-stage row run: small, on the tier's own model. Its dollars come from the table ledger.
+   102	_ROW_LIMITS = {
+   103	    Effort.LOW: dict(max_searches=1, max_deep=0, max_fetches=0, max_turns=2, time_s=30),
+   104	    Effort.MEDIUM: dict(max_searches=2, max_deep=0, max_fetches=1, max_turns=3, time_s=60),
+   105	    Effort.HIGH: dict(max_searches=4, max_deep=0, max_fetches=3, max_turns=4, time_s=120),
+   106	}
+   107	
+   108	
+   109	def table_tier(effort: str | Effort) -> Tier:
+   110	    """The table ledger's tier: only the table $ cap and a longer clock bind; counts are per row."""
+   111	    t = tier_for(effort)
+   112	    big = 10**6
+   113	    return replace(t, cap_usd=table_cap(effort), max_searches=big, max_deep=big, max_fetches=big,
+   114	                   max_turns=big, time_s=t.time_s * TABLE_TIME_FACTOR)
+   115	
+   116	
+   117	def row_tier(effort: str | Effort) -> Tier:
+   118	    """A gap-stage row's own limits (child ledger); its $ cap is the table's."""
+   119	    return replace(tier_for(effort), cap_usd=table_cap(effort), **_ROW_LIMITS[Effort(effort)])
+   120	
+   121	
+   122	def claude_cost(model: str, input_tokens: int, output_tokens: int,
+   123	                cache_read: int = 0, cache_write: int = 0) -> Decimal:
+   124	    p = CLAUDE_PRICES[model]
+   125	    if model == "claude-haiku-5-5" and input_tokens + cache_read + cache_write > HAIKU_LONG["threshold"]:
+   126	        p = HAIKU_LONG
+   127	    m = D(1_000_000)
+   128	    return (D(input_tokens) * p["input"] + D(output_tokens) * p["output"]
+   129	            + D(cache_read) * p["cache_read"] + D(cache_write) * p["cache_write"]) / m
+   130	
+   131	
+   132	def linkup_cost(kind: str, depth: str = "standard", render_js: bool = False) -> Decimal:
+   133	    return LINKUP_PRICES[("search", depth)] if kind == "search" else LINKUP_PRICES[("fetch", render_js)]
