@@ -1,0 +1,1 @@
+{"agentType":"builder","isBuiltIn":false,"launchedOnNamedModel":true,"description":"Write the README from facts","toolUseId":"toolu_016Y9ZHDFiu3CaFjMrpUtXC3","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"sonnet","pickedEffortModel":"claude-opus-5-5","finished":true}

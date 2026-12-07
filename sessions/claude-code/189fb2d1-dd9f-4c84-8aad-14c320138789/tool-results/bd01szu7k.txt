@@ -1,0 +1,329 @@
+# CLAUDE.md: Linkup Agent take-home
+
+Guidance for any coding agent (and human) working on this project. Read this first.
+
+- Task source of truth: `00-problem-statement/Linkup_Agent_Take-Home.pdf`
+- Their 30 sample tasks: `00-problem-statement/sample_30_tasks.csv` (columns: id, category, task, output_fields)
+- Plain-language summary: `01-understanding/task-explained.md`
+- Diagrams: `01-understanding/system-diagrams.md`
+- Scope check (PDF ask vs our plan): `01-understanding/scope-vs-pdf.md`
+- Implementation plan (Claude Doc): https://claude.ai/artifact/F2LP1mNKuERo9PGJphdKXt
+- Deployment plan: https://claude.ai/artifact/L8RA7kJxrVLE5umm87Jg64
+- Explainer page: `how-it-works.html`
+
+**Status (2026-12-05): pre-build.** Sidhant is reading the PDF and comparing notes with the plan. Do not write code until Sidhant says the build starts.
+
+**Deadline: Sunday 2026-12-06, night** (the hiring manager extended the PDF's 72 hours to Sunday night; confirmed by Sidhant 2026-12-05).
+
+> Legend: ⚠️ **CONFLICT** = the PDF says something different from a decision below. ❓ **OPEN** = needs Sidhant's call.
+
+---
+
+## 1. What we are building
+
+1. **Linkup Agent**: a research agent whose only web tools are Linkup `/search` and `/fetch`.
+   Inputs: `query`, `effort` (low | medium | high), optional `outputSchema`, optional `input.data` rows.
+   Every run returns a trace: tool calls, tokens, $ cost, wall time.
+2. **Benchmark** of Linkup Agent vs Exa Agent on the same tasks at matched effort, LLM-judged, with a written interpretation.
+3. **Deliverables**: GitHub repo (harness, eval runner, raw results + traces, README with 5-minute quickstart, results table + interpretation), plus the full unedited coding-agent session logs.
+
+## 2. Decisions so far (from project memory and the plan, 2026-12-02)
+
+### Stack
+- Plain Python. Package `lagent` under `src/lagent`, benchmark under `bench/`.
+- **Own tool-use loop on the Claude Messages API.** No MCP, no managed agent framework, no Temporal.
+- Tools are plain Claude tool definitions: `linkup_search`, `linkup_fetch`. Our Python executes them, which lets us enforce budgets and log every step.
+- Exa Agent is only the opponent, called through its API with identical inputs.
+- Agent core is `async run(params, on_event)`, shared by CLI, bench and the optional server.
+- CLI first. Small UI optional (static results dashboard Sunday; live UI only if time allows).
+
+### Effort levels
+Hard $ cap per run = Exa Agent's flat price for that level (covers Linkup + Claude tokens together).
+
+| Effort | $ cap | Main model | Page reader | Searches | Fetches | Rounds | Time cap | Checks |
+|---|---|---|---|---|---|---|---|---|
+| low | $0.025 | Claude Haiku 5.5 | (same) | ≤3 | ≤2 | 2 | 30 s | URL was seen |
+| medium | $0.10 | Claude Sonnet 5.5 (thinking effort low) | Haiku 5.5 | ≤6 (1 deep) | ≤6 | 4 | 90 s | URL + quote on page |
+| high | $0.50 | Claude Opus 5.5 (thinking effort medium) | Haiku 5.5 | ≤16 (2 deep) | ≤15 | 8 | 300 s | + one re-search for weak fields |
+
+- Model mapping confirmed by Sidhant 2026-12-02.
+- Enrichment budgets are **per row**; compared with Exa on total $ per run.
+- ❓ **OPEN**: Exa Agent prices ($0.025 / $0.10 / $0.50) were taken from Exa's pricing on 2026-12-02. Re-check https://exa.ai/docs/reference/pricing before freezing caps.
+
+### Loop behaviour
+- Claude plans sub-questions and issues several searches/fetches per round, run in parallel.
+- Budget guard: skips near-duplicate queries, reuses fetched pages, refuses calls past the cap, reports "budget left" back to the model.
+- Long pages condensed to quotes by the page reader.
+- Output: every field has `value`, source `url`, `quote`, or is `null` with a reason. We verify each URL was actually seen in this run and each quote is on the page. An honest null beats a confident wrong answer.
+
+### Benchmark
+- ~~60 frozen test tasks with an enrichment-heavy mix~~ (2026-12-02 plan; superseded by the proposal below now that we have their 30 tasks).
+- ❓ **OPEN, proposed 2026-12-05:** two test sets, reported in two separate tables.
+  - **Set A: their 30 sample tasks, run unchanged** (company 8 · fresh 6 · people 5 · finance 5 · longtail 4 · unanswerable 2). Nobody tunes on them. This is the "we didn't rig it" table.
+  - **Set B: ~30 of our own tasks**, which is where we show our tricks and why (PDF: "show me your tricks"): enrichment tables with `input.data` 15 · long lists 5 · multi-step 5 · deep research at high 3 · unanswerable 2. Weighting disclosed and scored per category.
+  - **Tuning set:** ~20 tasks we write in the same six categories as theirs, never reused in A or B.
+  - Gold answers: write them for Set A (as of the run date) and for Set B's tables and lookups before any test run.
+- Blind LLM judge (answers relabelled A/B); tables scored field by field against known answers; 30 answers also hand-graded.
+- Headline metrics, in order: (1) cost per correct answer at low/medium, (2) field accuracy on tables, wrong and blank counted separately, (3) citation precision (does the page really say it; Exa checked the same way), (4) latency, median and p90.
+- Strategy: the most reliable honest win. Lead on enrichment, cost per correct, citation accuracy. **Concede high-effort deep research openly.**
+- Fairness gates: tasks frozen before either agent runs them; agent config tagged `v1-frozen` before test runs; identical inputs to both agents.
+
+### Deployment (proposed, awaiting Sidhant's review)
+- Reviewer path: `uv run` primary; `docker compose up` as tested option B; CI pushes an image to GHCR.
+- Hosted demo on Cloud Run (max-instances=1, no CPU throttling, timeout 900, Secret Manager). Fallback Fly.io. Needs a GCP billing account from Sidhant.
+- API mirrors Exa: `POST/GET /agent/runs`, `/events` SSE, `/cancel`. Spend guards: bearer key, 2 concurrent, ~$1 per run cap, daily kill switch.
+- Kubernetes: README section only.
+- Cut line: skip the hosted API if the benchmark isn't done by Saturday afternoon.
+
+## 3. Where the PDF conflicts with or adds to these decisions
+
+1. ✅ **RESOLVED: deadline.** PDF says 72 hours; the hiring manager gave Sidhant until Sunday night.
+2. ✅ **RESOLVED: schedule.** The old Thu/Fri freeze gates have passed; replaced by the weekend schedule in section 4.
+3. ⚠️ **CONFLICT: Exa budget.** Plan assumes ~$9 Exa credit left (60 low, 30 medium, 6 high, 3 smoke). PDF: $20 free per account, ~500 tasks, multiple accounts are fine, and the hiring manager will help with credits. We can afford all tasks at all three efforts, and more tasks. Under-sampling medium/high may look like a weakness.
+4. ⚠️ **CONFLICT: output shape.** PDF: "return valid JSON with a source URL for every field" for `outputSchema`. Our plan wraps each field as `{value, url, quote}`, which is **not** valid against the caller's own schema. Proposed fix: return `output` that validates against the caller's schema exactly, plus a parallel `citations` object (field path → url, quote). Mirror Exa Agent's response shape where possible.
+5. ⚠️ **MISSING: unedited coding-agent sessions.** Deliverable #3. Not in the plan. Every build session (Claude Code transcripts, these project threads) must be exported into the repo, dead ends included. Don't tidy them.
+6. ⚠️ **MISSING: disagreement attribution.** PDF wants each disagreement labelled retrieval / reading / reasoning / harness from the traces. Plan has scoring but no attribution step. Traces must log enough (queries, returned URLs, fetched text, quotes used) to tell these apart; add a labelling pass (LLM-assisted, hand-checked).
+7. ⚠️ **MISSING: three required conclusions.** Where Linkup's index beats/trails Exa's; the single most valuable harness change; what Linkup should build next. Plan has wins/losses but not these as explicit README sections.
+8. ⚠️ **CONFLICT: their task mix is not our planned mix.** The 30 samples (now in the CSV) have **no** enrichment (`input.data`) tasks, no long lists and no deep research. They are short factual lookups with named output fields: company 8, fresh 6, people 5, finance 5, longtail 4, unanswerable 2. Implications:
+   - Our strongest planned category (enrichment) isn't in their sample, so we must bring it ourselves in Set B and explain why it matters.
+   - **Longtail** tasks are multilingual (French, German) and niche (French company register, INSEE, a Paris bakery). Linkup's European focus may help here; the agent must search in the task's language.
+   - **Unanswerable** tasks reward an honest null. Our "null beats a wrong guess" design fits; the judge must score a correct "not found" as a win.
+   - **Fresh** tasks ("latest", "most recent") need the run date recorded and gold answers dated, or the judge will disagree with itself.
+   - Every task lists `output_fields`, so each can run as an `outputSchema` task (all fields string unless obviously numeric), which exercises the citation-per-field rule on every task.
+9. **"Metrics that matter in the search industry".** PDF wants quality, latency "& more". Our four metrics fit; consider also freshness (dated facts) and failure/timeout rate, which are cheap to report.
+10. **Deployment is not asked for.** PDF asks for clone-to-first-result in 5 minutes, nothing hosted. Cloud Run, the HTTP API and k8s are extras; they should never delay the benchmark or the write-up.
+11. **Benchmark weighting vs "don't rig in an obvious way".** Our enrichment-heavy mix is acceptable only because it is disclosed and scored per category. Keep an unweighted (equal per category) total alongside.
+12. **"Try to make your research agent win" vs conceding high effort.** Consistent: PDF asks for honesty. Still try at high; just don't bend the bench to hide the loss.
+
+## 4. Weekend schedule (times US Central, Sidhant's zone)
+
+| When | Work | Gate |
+|---|---|---|
+| Sat 9-10 AM | Sidhant reviews these docs and confirms the Set A / Set B proposal | Go-ahead to build |
+| Sat 10 AM-1 PM | Core: tool loop, `linkup_search`/`linkup_fetch`, budget guard, trace, CLI. Low effort working on 3 sample tasks | First traced run |
+| Sat 10 AM-1 PM (in parallel) | Exa Agent client; bench runner skeleton; draft Set B and tuning tasks | |
+| Sat 1-4 PM | `outputSchema` + citations map, `input.data` enrichment, medium/high configs, citation verifier | |
+| Sat 4 PM | **Freeze Set A golds + Set B tasks and golds** | Tasks frozen |
+| Sat 4-8 PM | Tune on the tuning set only; scoring: blind judge, field scorer, citation checker | |
+| Sat 8-9 PM | **Tag `v1-frozen`**; smoke test both agents; start full runs (A + B, both agents, low/medium/high) | Config frozen |
+| Overnight | Runs finish | |
+| Sun 8-11 AM | Score; hand-grade 30 answers; label disagreements (retrieval / reading / reasoning / harness) | |
+| Sun 11 AM-3 PM | README: results tables (A, B, weighted + unweighted), interpretation, the three required conclusions | |
+| Sun 3-6 PM | Clean-clone 5-minute test; export unedited coding-agent sessions into the repo; optional Docker | |
+| Sun 6-9 PM | Buffer, final read, share repo | Send |
+
+Cut line: the hosted API, Cloud Run and k8s are dropped unless everything above is done by Sunday 3 PM.
+
+## 5. Working rules for coding agents
+- Don't start coding until Sidhant gives the go-ahead.
+- Never change frozen tasks or the frozen agent config after test runs start; log any change as a new version.
+- Every LLM and tool call goes through the budget guard and gets a trace line. No untraced calls.
+- Keep secrets in `.env` (gitignored): `ANTHROPIC_API_KEY`, `LINKUP_API_KEY`, `EXA_API_KEY`.
+- Save raw results and traces as committed JSONL; the README table is generated from them, never typed by hand.
+- Report losses as plainly as wins.
+
+## 6. How coding agents split the work: Opus orchestrates, Sonnet executes
+
+Set by Sidhant on 2026-12-05. It applies to every build session in this repo from here on.
+
+- **Opus is the orchestrator.** The main Claude Code session runs on Opus. It reads the docs, makes and records design decisions, breaks work into bounded pieces, writes the briefs, reviews what comes back, integrates it, and owns every commit and every `decisions/` entry.
+- **Sonnet subagents do the constrained output work.** Spawn them with `model: sonnet` for bounded tasks that have a clear spec and a checkable result:
+  - drafting a file from a written spec
+  - gold-answer research and other fact lookups
+  - writing tests for a defined interface
+  - mechanical edits across files
+  - running and summarising a probe
+- **Every brief is self-contained.** It states the goal, the input files, the exact output format and path, what is off-limits, and how the result will be checked. Subagents write to the scratchpad or to the one file they were given, never to `decisions/`, `CLAUDE.md` or git.
+- **Opus checks before anything lands.** It checks schema and format on everything a subagent returns and spot-checks facts. It re-asks or fixes by hand rather than committing unchecked subagent output.
+- Run independent subagents in parallel. Don't delegate a task that takes only a handful of tool calls.
+- **Don't confuse this with the agent's runtime models.** This rule is about how the repo gets built. The runtime models (Haiku, Sonnet and Opus per effort level, section 2) are a separate decision and stay unchanged.
+========
+# Decisions
+
+A running log of the choices we've made and why. Newest at the bottom.
+
+## Request and response shape: copy the docs, don't invent
+
+Our agent should take requests and return responses in the same shape the official docs describe, out of the box. Exa Agent's docs define the request (`query`, `effort`, `outputSchema`, `input.data`) and the response (`output.text`, `output.structured`, `output.grounding`, cost and usage). Linkup's docs define the `/search` and `/fetch` calls our tools wrap.
+
+We're not designing our own format. If someone already uses Exa Agent, they should be able to point the same request at ours and get back something they can read the same way. It also keeps the benchmark fair: both agents get the exact same input, and we compare outputs field by field instead of writing glue code to translate between them.
+
+If the docs are unclear on a field, we ask for the docs (Sidhant has them) rather than guess.
+========
+=== decisions/01-own-tool-loop.md
+# Decision 1: Plain Python with our own tool-use loop
+
+Decided 2026-12-02.
+
+We write the agent ourselves in plain Python: a package `lagent` under `src/lagent` and the benchmark under `bench/`. The agent is our own loop on the Claude Messages API. Its only web tools are `linkup_search` and `linkup_fetch`, declared as ordinary Claude tools and executed by our own code. No MCP, no managed agent framework, no Temporal.
+
+Owning the loop is what lets us enforce budgets, refuse calls past the cap, and log every single step. Exa Agent is only the opponent, called through its API with identical inputs. CLI first; everything (CLI, bench, any server) shares one `async run(params, on_event)` core.
+=== decisions/02-effort-levels-and-models.md
+# Decision 2: Effort levels: Exa's price is our hard cap, and one Claude model per level
+
+Decided 2026-12-02 (model mapping confirmed by Sidhant).
+
+Each effort level gets a hard dollar cap equal to Exa Agent's flat price for that level, covering Linkup calls and Claude tokens together: low $0.025, medium $0.10, high $0.50. Low runs on Claude Haiku 5.5, medium on Claude Sonnet 5.5, high on Claude Opus 5.5, with Haiku 5.5 condensing long pages at medium and high. Search, fetch, round and time limits per level are in CLAUDE.md section 2.
+
+Matching Exa's price means every comparison is at equal cost, so "cost per correct answer" is a fair headline. For enrichment tables the budget is per row, and we compare with Exa on total dollars per run.
+=== decisions/03-cite-every-field.md
+# Decision 3: Every field gets a source, and an honest null beats a confident guess
+
+Decided 2026-12-02.
+
+Every answer field carries the URL it came from and a quote from that page, or it is null with a reason. Before returning, we check that each URL was actually seen in this run and, from medium up, that each quote really appears on the page.
+
+A wrong answer with a convincing citation is the worst outcome for a search product. Being right about "not found" is worth more than a guess, and it is cheap to verify.
+=== decisions/24-storage.md
+# Decision 24: Postgres everywhere, JSONL fallback, committed JSONL as the source of truth
+
+Decided 2026-12-05 (Sidhant accepted the design and settled its open questions, below). The full design and both diagrams are in [docs/architecture.md](../docs/architecture.md).
+
+## The call
+
+**Postgres is the one working store.** The same schema is used in three places:
+
+- hosted behind the web demo;
+- started locally by `docker compose up`;
+- used by benchmark sweeps.
+
+**With no `DATABASE_URL`, the CLI writes JSONL files instead.** These have the same tables and the same record shapes, so the 5-minute quickstart needs no database.
+
+**Every benchmark sweep ends up as JSONL in `results/<bench_id>/`, committed.** The README tables are generated from those files, never from a live database (CLAUDE.md section 5, decision 22).
+
+**The agent core never touches storage.** `run(params, on_event)` emits events, and a `Recorder` writes them through a `Store` interface with two backends: `PgStore` (psycopg 3, plain SQL, numbered migrations, no ORM) and `JsonlStore`.
+
+**There are 12 tables:**
+
+- tasks and their gold answers: `tasks`
+- one record per agent run: `runs`
+- the trace: `steps`, `search_hits`
+- fetched pages: `pages`, `page_fetches`
+- enrichment rows: `run_rows`
+- per-field citations: `citations`
+- benchmark sweeps: `bench_runs`
+- per-field scores with decision 23's calibration labels: `field_scores`
+- blind A/B verdicts: `pair_judgments`
+- labelled disagreements: `disagreements`
+
+Metrics are views, not stored rollups.
+
+## Why
+
+- **Postgres, not SQLite.** Cloud Run's disk is ephemeral and per instance, which is why the deployment plan had to pin one instance and accept losing run history on restart. Postgres keeps run state outside the container. `LISTEN/NOTIFY` lets any instance stream any run's events, and the `runs` table can act as a `SKIP LOCKED` work queue for the Kubernetes write-up, with no Redis. It is one SQL dialect from laptop to hosted demo.
+- **JSONL fallback, not "Postgres required".** The PDF's clone-to-first-result in 5 minutes rules out a required database. Making JSONL records identical to table records keeps export and import a plain copy.
+- **Committed JSONL as the source of truth.** Reviewers can rebuild every number from the repo without our database. `git diff` shows exactly what changed between sweeps.
+- **Exa runs live in the same tables as ours.** Every comparison becomes a `GROUP BY agent`. Exa's raw response is kept whole in `runs.raw_response`, so nothing is lost to our normalisation.
+- **Fairness is enforced by the data, not by memory:**
+  - `runs.task_sha256` exposes any task edited after the freeze.
+  - `runs.request` proves both agents got identical input.
+  - The verifier fetches cited pages for both agents with the same neutral fetcher and records which fetcher it used.
+  - The agent's page cache is scoped to one run, so nothing leaks between tasks.
+- **`search_hits` and `field_scores` are first-class tables.** "Did the gold source come back, and at what rank?" decides the retrieval label (decision 15) and the index comparison (decision 16). Keeping several judges per field (rule, LLM, human) makes agreement between judges a query.
+
+## Why not pgvector
+
+Nothing in this system needs similarity search. Adding it would hurt the benchmark:
+
+1. **Linkup is the only retriever.** The PDF and decision 1 say the agent's only web tools are Linkup `/search` and `/fetch`. A vector index over pages fetched earlier would be a second retrieval source, and it would leak evidence between runs and tasks. Its results would no longer measure Linkup.
+2. **Citation checks must be exact.** The verifier asks whether this quote is on this page and whether these digits are in this quote. Embedding similarity would pass a paraphrase, which is exactly the "unsupported confident claim" that decision 23 exists to catch.
+3. **The remaining "fuzzy" needs are tiny.** Spotting a near-duplicate query among at most 16 per run is a normalised-string or token-overlap check in Python. Finding pages is a hash or URL lookup. Analysis queries filter by task, field and rank.
+4. **It costs money and adds parts.** Embeddings mean another model call per page. That spend would either sit outside the per-run budget, breaking the "every call is budgeted and traced" rule, or eat into it. It also needs an extension the hosted database has to support.
+
+We'd revisit pgvector for semantic search over traces during analysis, or for a cross-run cache in a product setting. Neither belongs in the benchmark.
+
+## Settled by Sidhant on 2026-12-05
+
+1. **Hosted Postgres: Neon free tier.** `DATABASE_URL` lives in Secret Manager for Cloud Run and in `.env` locally. Cloud SQL is not used.
+2. **Fetched pages:**
+   - **The repo gets excerpts only.** `results/<bench_id>/pages/` holds a window of about 1,000 characters around each cited quote and each gold value found on the page. Each excerpt keeps the page's `sha256`, URL and fetch time, so it can be matched to the full text.
+   - **The full text stays out of git:** it lives in Postgres, or in the local page store (`.lagent/pages/`, gitignored).
+   - Reviewers can re-check every citation from the excerpts. Re-checking a disagreement label that needs the whole page needs the database.
+3. **Decision 23 (calibration) is accepted.** `field_scores.answer_type` and `score` are used as designed.
+4. **The demo shows benchmark results.** `lagent import` loads the committed sweeps into the hosted database, and the UI shows them next to live runs.
+5. **Exa's `grounding[].field` format** (still undocumented) is stored raw plus a normalised `field_path`. We confirm the format on the first real Exa table run.
+=== decisions/25-set-b.md
+# Decision 25: Set B is reweighted toward what the probes showed
+
+Decided 2026-12-05 (Sidhant accepted the mix). **Set B freezes by Sunday 2026-12-06, 9 AM Central.** This replaces the Set B mix in decision 11. Set A and the tuning set are unchanged. The tasks are in `bench/set_b.jsonl`. Nothing has been run on them.
+
+## The mix
+
+| Category | Decision 11 | Now | Ids | What it tests |
+|---|---|---|---|---|
+| Enrichment tables (`input.data`) | 15 | **12** | B01-B12 | 4 executive-change tables (US CEOs, US CFOs, European CEOs, startup CEOs), 5 go-to-market tables (France, DACH and Nordics, US AI and dev tools, UK and southern Europe, ownership status), 3 finance tables (latest quarter, listing facts, European annual revenue). 8 to 10 rows each |
+| Recent executive changes (single lookups) | 0 | **6** | B13-B18 | Changes effective June to December 2026. One query in French, one in German. One successor named but not yet in office, one interim |
+| Unanswerable and false premise | 2 | **6** | B19-B24 | 3 "near miss" (a tempting related fact is public, but the answer isn't) and 3 false premises (at least one about a deal announced and then abandoned) |
+| Multi-step | 5 | **2** | B25-B26 | 2 to 3 dependent hops, with every hop a schema field so we can see which one failed |
+| Long lists | 5 | **2** | B27-B28 | Closed lists from one authoritative page. One is stable, one changed in 2025-2026 |
+| Deep research | 3 | **2** | B29-B30 | Rubric-scored synthesis: EU AI Act general-purpose AI obligations and the 2025-2026 omnibus changes, and a European startup insolvency |
+
+## Why this weighting
+
+Each change follows a finding in `02-probes/README.md`.
+
+- **Unanswerable and false premise go from 2 to 6.** This was our clearest, most repeatable win: 6 of 6 honest "not found" answers, against 5 of 6 confident stretches by Exa. The probes also showed what kind of question separates the two agents. Exa catches plain false premises (6 of 6), but stretches a nearby real fact on truly unanswerable questions. So half of the new tasks are "near misses" with a tempting related fact on the web, and half are false premises, so we don't only test the case we win.
+- **Recent executive changes are new: 6 single lookups, plus 4 of the tables.** Probe 2's freshness win was narrow but real: Exa had stale records for Baxter's CFO and N26's CEO. It did not miss fresh news; it got a change from 5 days earlier. So the tasks mix fresh news with stale-record traps: a successor named but not yet in office, an interim holder, and control rows where nothing changed. A control row stops "always answer with the newest name" from scoring well.
+- **Enrichment tables stay the largest category (12),** and four of them are executive-change tables. Probe 2 showed we are more accurate on tables (about 20 against 17 or 18 of 20 rows) and cite each field, where Exa gives one citation per row. It also showed we cost about 8 times more. The tables measure both, so the cost fix in BUILD.md M5 is tested, not assumed. 12 tables of 8 to 10 rows is about 300 graded cells, more than the rest of Set B put together. So table field accuracy is reported as its own metric (decision 4), never folded into task counts.
+- **Multi-step, long lists and deep research drop from 13 tasks to 6, but none goes to zero.** These are where we expect to lose, long lists and deep research above all (decision 4). They stay, and they are reported per category.
+- **The unweighted total counts each category equally (decision 20).** Our three weakest categories are then half of the unweighted Set B score. The reweighting changes what we can learn from Set B. It cannot hide a loss.
+
+## Rules the tasks follow
+
+- **No overlap with Set A or the probes.** No company, person or question used in their 30 tasks or in probe 1 and 2 appears in Set B. Both agents' answers to those are already known to us, so reusing them would contaminate the set. The probe 2 tasks are the natural core of the tuning set instead.
+- **Gold answers are dated 2026-12-05 and sourced per value.** Every gold value has a URL, a verbatim quote, a confidence and an expected answer type (sourced, estimate or not found; decision 23). Tasks marked `volatile` (current officeholders, latest figures) are re-checked on run day, and any change is logged before the runs start.
+- **The gold research never used Exa or Linkup.** It used general web search and fetch only. Building the answer key with either system under test would bias it.
+- **Requests use Exa's documented shape** (decision 7). Rows go in `input.data` as objects, and the schema wraps results in a `rows` array that repeats the identity key, because Exa does not promise row order. All fields are nullable.
+- **Tables are 8 to 10 rows.** That is big enough for per-row cost to matter against Exa's flat per-run price, and small enough to grade every cell by hand when the judges disagree.
+
+## Status on 2026-12-05
+
+**Only 6 of the 30 tasks are drafted: B13-B18.** The other 24 are being finished in a separate session from [bench/SET_B_HANDOFF.md](../bench/SET_B_HANDOFF.md). Seven Sonnet subagents researched the gold answers from one shared brief (CLAUDE.md section 6). Anthropic's safety filter stopped six of them partway through, on a false "reasoning extraction" flag, so B01-B12 and B19-B30 have no gold answers yet. The mix above is the plan for them. The handoff carries a reworded brief.
+
+For the 6 that are done, the orchestrator re-checked B14, B15 and B18 against independent sources, and each task's `review` field records what still needs fixing before the freeze:
+
+- B14 needs verbatim quotes.
+- B13 needs a primary source.
+- B17 and B18 need a run-day check.
+
+Freeze rule: a task is frozen only when every gold value is at medium confidence or better, or is explicitly marked disputed.
+
+**What the later freeze changes:** Set A can still run as soon as `v1-frozen` is tagged. Set B runs start only after its 9 AM freeze, so Set B results land Sunday midday rather than overnight.
+=== decisions/26-judging.md
+# Decision 26: How answers are judged: exact match first, a blind Claude judge for the rest, 30 checked by hand
+
+Decided 2026-12-05 (Sidhant).
+
+Every answer field is scored by the first method that applies:
+
+1. **Exact match, when the field can be checked directly.** This covers names, dates, years, tickers, numbers and list items, and needs no model at all.
+   - Values are normalised before comparing: case, accents, whitespace, number formats, and the date forms the task's `accept` allows.
+   - The rule scorer reads the `accept` notes in `gold_meta` (alternatives and tolerances).
+   - It is recorded as `judge = rule`.
+2. **A blind Claude judge for every other field:** free-text roles, summaries, deep-research rubric points, and anything the rule scorer can't settle.
+   - **The judge never knows which agent wrote which answer.** Answers are relabelled A and B in random order, and the label map is stored in `pair_judgments.label_map` so the blinding can be audited.
+   - **It sees only the normalised answer values next to the gold answer.** URLs, quotes and formatting are stripped, so neither agent's citation style gives it away. Citations are scored separately by the verifier (decision 3), which is plain code and treats both agents the same.
+   - It also assigns decision 23's answer type: sourced fact, labeled estimate, unsupported claim, or not found.
+   - The judge model is pinned for the whole sweep: Claude Opus 5.5 by default, recorded in `bench_runs.judge_model`.
+3. **About 30 answers checked by hand by Sidhant**, recorded as `judge = human`.
+   - The sample is stratified across Set A and Set B, both agents and every category.
+   - It is drawn with a fixed seed **before** looking at any scores.
+   - Every field where the rule scorer and the LLM judge disagree is also hand-checked. These are counted separately from the 30.
+
+**Everything is disclosed in the README:**
+
+- which fields were scored by rule and which by the judge;
+- the judge model and its prompt;
+- how blinding works;
+- the hand-check sample;
+- agreement rates between rule, judge and human.
+
+## Why
+
+A Claude judge scoring a Claude-based agent against Exa could look biased. Three things handle that:
+
+- exact matching takes the judge out of every field it isn't needed for;
+- blinding takes away what the judge would need in order to favour one side;
+- the hand-checked sample measures how far the judge can be trusted, and that number is published.
+
+All three methods live side by side in `field_scores` (one row per field and judge), so agreement is a query, not a separate analysis.

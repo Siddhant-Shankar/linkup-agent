@@ -1,0 +1,1 @@
+{"agentType":"builder","isBuiltIn":false,"launchedOnNamedModel":true,"description":"Bench scorer and metrics","toolUseId":"toolu_01EkT2wHRvxFNawtSRUywiFx","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"sonnet","pickedEffortModel":"claude-opus-5-5","finished":true}

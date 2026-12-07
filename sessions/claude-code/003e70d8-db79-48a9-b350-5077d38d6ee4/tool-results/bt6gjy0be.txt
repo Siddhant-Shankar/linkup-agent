@@ -1,0 +1,367 @@
+# BUILD.md: building the Linkup agent harness
+
+The step-by-step build plan. Claude Code works through it one milestone at a time, on Sidhant's laptop, inside this repo.
+
+- **Where:** Claude Code on Windows, in `C:\Users\sshankar\Desktop\linkup-agent`. The cloud workspace can't reach `api.linkup.so`, and the PDF wants the unedited coding-agent sessions in the repo (decision 14).
+- **Keys:** `.env` at the repo root (`ANTHROPIC_API_KEY`, `LINKUP_API_KEY`, `EXA_API_KEY`). It is gitignored. Never print it.
+- **Read first:** `CLAUDE.md`, `DECISIONS.md` and `decisions/`, `02-probes/README.md`, and `02-probes/probe2_linkup.py`. The probe script is a throwaway, but its loop scored 28 of 30. Start from its ideas, not its code style.
+- **Rules:** one milestone at a time. Commit at the end of each one, with its "done when" output in the commit message. Stop and report after each milestone. Every Claude and Linkup call goes through the budget ledger and gets a trace line.
+
+---
+
+## The design in one page
+
+**Stack.** Plain Python 3.12 with `uv`. Package `lagent` in `src/lagent`. Use the `anthropic` SDK (async client), `httpx` for Linkup, `jsonschema`, `pydantic` (optional), `pytest`. No LangChain, LangGraph, MCP or agent framework (decision 1).
+
+**Entry point.** `async run(params, on_event) -> result`, shared by the CLI, the bench and any server later. The request and response shapes copy Exa Agent's docs (decision 7). Input fields are `query`, `effort`, `outputSchema` and `input.data`. Output is `output.structured`, which must validate against the caller's schema, plus citations alongside it (decision 13), plus cost, usage and the trace.
+
+**Tiers (config as data, `config.py`):**
+
+| effort | model | reader | searches | fetches | turns | time | $ cap |
+|---|---|---|---|---|---|---|---|
+| low | `claude-haiku-5-5`, effort `low` | none | 3 | 2 | 3 | 30 s | $0.025 |
+| medium | `claude-sonnet-5-5`, effort `low` | Haiku 5.5 | 6 (1 deep) | 6 | 5 | 90 s | $0.10 |
+| high | `claude-opus-5-5`, effort `medium` | Haiku 5.5 | 16 (2 deep) | 15 | 9 | 300 s | $0.50 |
+
+**Tools the model sees** (all `strict: true`):
+
+- `search(query, depth, include_domains?, exclude_domains?, from_date?, to_date?)` calls Linkup `/search` with `outputType: "searchResults"` and `maxResults: 8`. It returns numbered results (title, url, published date, snippet cut to about 400 characters). `deep` is rejected at low.
+- `fetch(url, fields)` calls Linkup `/fetch` with `renderJs: false` first. If the page comes back nearly empty, it retries once with `renderJs: true`. The full text goes into the run's page store. At medium and high, Haiku condenses the page to up to 8 verbatim quotes for `fields`. At low, the page is cut to about 6k tokens.
+- `submit_answer(output, citations, field_types, not_found)` ends the loop. `field_types[field]` is one of `sourced`, `estimate` or `not_found` (the calibration types in decision 23). An `estimate` must state its basis. `not_found` needs a reason.
+
+**Query rules** (prompt plus code):
+
+1. **The question as typed is always the first search, and code runs it before the model starts** (probe 1 fix: our only loss came from rewriting the question). It counts against the search cap.
+2. The model then adds its own rewrites: shorter keyword queries, the task's language plus English for the French and German long-tail tasks, and primary sources first (company registers, INSEE, SEC, the company's own site).
+3. For any "current" or "latest" person, role or figure, one search with `from_date` 12 months back for change words ("appointed", "steps down", "joins", "names new"). Prefer the newest dated source.
+4. "Large" does not mean "largest". Answer exactly what was asked (lesson from #14).
+5. Stop as soon as every field is sourced. Unused budget is the win on cost per correct answer.
+
+**Code the model never sees:**
+
+- `budget.py`: a dollar ledger. Claude cost comes from `usage` (input, cache read, cache write, output). Linkup cost uses the per-call prices below. Before each call it checks the count caps, the dollar cap and the clock. Over a cap, the call returns `is_error` instead of running. At 80% of any cap it appends a mid-conversation `{"role": "system"}` message: "Budget nearly used. Call submit_answer next." It also drops near-duplicate queries and serves a repeated fetch from the page store.
+- `verify.py` (plain code, no model). For each `sourced` field: the URL is in this run's page store or search results, and the quote appears in that text after lowercasing and collapsing whitespace (fuzzy ratio of 0.9 or more). For numbers, the digits in the value also appear in the quote. A failed field gets one repair turn at medium and high. Otherwise it becomes `null` with type `not_found` and reason `unverified`. The bench uses the same function on Exa's citations.
+- `trace.py`: one JSONL event per call. `llm_call` records model, tokens by kind, cost, ms and stop reason. `tool_call` records args, URLs returned, cost, ms and cache hit. `budget` records which cap was hit. `verify` records field, pass or fail, and why. Full page text goes to `traces/pages/<sha1>.md`. This is what the retrieval / reading / reasoning / harness labels are read from later (decision 15).
+
+**Linkup prices** (docs, 2026-12-06): search fast or standard costs $0.005 and deep costs $0.05. Fetch costs $0.001, or $0.005 with `renderJs`.
+
+**Claude API rules for this loop:**
+
+- Adaptive thinking on all three models. Thinking can't be disabled on Opus 5.5 or Sonnet 5.5, so set `output_config.effort` explicitly.
+- No forced `tool_choice` (Opus 5.5 and Sonnet 5.5 return a 400). Use `auto` and name `submit_answer` in the prompt. If a turn ends in plain text, nudge once, then end with all fields null.
+- Run all the `tool_use` blocks of a turn in parallel. Return every `tool_result` in ONE user message, with failures as `is_error: true`.
+- Prompt caching uses top-level `cache_control: {"type": "ephemeral"}`. The system prompt and tool list never change during a run, and the date goes in the user message. From turn 2 on, check that `usage.cache_read_input_tokens > 0`.
+- Handle `stop_reason` values `tool_use`, `end_turn`, `max_tokens` and `refusal`.
+- Never use Anthropic's own web search or fetch tools. Linkup is the only web access.
+
+**Tables (`input.data`) must not cost 8 times Exa's price.** Probe 2 ran one agent per row: 20 of 20 rows right, but $0.194 against Exa's $0.025. The plan is in milestone 5.
+
+---
+
+## Milestones
+
+Tick each box only when its "done when" test passes. Paste that test's output into the commit message.
+
+### M0. Project skeleton (about 20 min)
+- [ ] `pyproject.toml` (uv, Python 3.12, `src/` layout, console script `lagent`), plus `src/lagent/__init__.py` and `tests/`
+- [ ] `linkup.py`: an async client for `/search` and `/fetch`, with timeouts and 2 retries on 5xx and 429
+- [ ] `.gitignore` already covers `.env`. Add `traces/tmp/` and keep `results/` committed (decision 22)
+
+**Done when:** `uv run lagent ping` runs one Linkup search and one Haiku call, then prints both latencies and costs. `uv run pytest` passes (an empty test suite is fine).
+
+### M1. Low effort, end to end, on 3 tasks, with a trace (about 90 min). Keep it small.
+- [ ] `config.py` with the low tier only
+- [ ] `trace.py` (events as above, written to `traces/<run_id>.jsonl`)
+- [ ] `agent.py`: seeded first search (the question as typed), the loop, the `search` / `fetch` / `submit_answer` tools, simple count caps, and cost added up from `usage` plus Linkup prices
+- [ ] The URL-seen check only (the full verifier comes in M2)
+- [ ] `cli.py`: `lagent run "<query>" --effort low --fields ceo,hq_city` and `lagent task <id>`, which reads `00-problem-statement/sample_30_tasks.csv` and builds an all-string, nullable schema from `output_fields`
+
+**Done when** `lagent task 1`, `lagent task 13` and `lagent task 29` all show:
+- every field has a value plus a citation URL that was seen in the run, or is null with a reason. **#29 must be null.**
+- the printed cost is under $0.025 per run, and searches are 3 or fewer.
+- `traces/<run_id>.jsonl` has one line per Claude call and per Linkup call, with tokens, $ and ms. Total cost in the trace matches the printed cost.
+
+Then stop and show Sidhant the three answers and one trace.
+
+### M2. Citation verifier and calibration types (about 60 min)
+- [ ] `verify.py` as specified above, plus `field_types` in `submit_answer`
+- [ ] The prompt tells the model to quote verbatim and to use `estimate` only when the question allows one ("approximately", or a figure that is never published), always with the basis
+- [ ] Unit tests with saved page fixtures and no network: exact quote passes; paraphrase fails; URL not seen fails; number not in quote fails; curly quotes and whitespace pass
+
+**Done when:** `uv run pytest tests/test_verify.py` passes. Then run the 10 unanswerable and false-premise tasks in `02-probes/probe2_tasks.jsonl`. All 10 must come back `not_found` or "premise is wrong", with no invented value (probe 2 got 10 of 10, so this must not regress).
+
+### M3. Exa-shaped request and response (about 45 min)
+- [ ] `run()` accepts `{query, effort, outputSchema?, input: {data?}}` and returns `{output: {text, structured, grounding}, costDollars, usage, trace_id, timing}`. Field names come from Exa Agent's docs (decision 7). Check the docs; don't guess.
+- [ ] `output.structured` validates against `outputSchema` with `jsonschema`. Citations go in `grounding` (field path to url, quote, field_type).
+
+**Done when:** a test validates `output.structured` against the schema for all 30 sample tasks' schemas, using recorded or mocked answers. `lagent run --request req.json` works on a hand-written Exa-style request.
+
+### M4. Budget guard, all three tiers, caching (about 75 min)
+- [ ] `budget.py` (dollar ledger, caps, dedupe, page cache, 80% wrap-up system message)
+- [ ] Medium and high tiers in `config.py`. `reader.py` (Haiku condenser) for medium and high.
+- [ ] Prompt caching. Log `cache_read_input_tokens` in the trace.
+
+**Done when:**
+- With a $0.008 cap forced, a low run still ends through `submit_answer`, with no crash and no call past the cap.
+- One run each at medium and high on task 15 (CFO and previous employer) stays under $0.10 and $0.50. The trace shows cache reads above 0 from turn 2.
+- The low tier re-run on the 11 job-change tasks in `probe2_tasks.jsonl` gets at least 10 of 11 right, at a median of $0.01 per task or less.
+
+### M5. Cheap tables (about 90 min)
+Target: a 20-row table at low effort for **$0.05 or less in total** (2 times Exa's price, down from 8 times), still with a cited URL and quote per field. Report what it actually costs, either way.
+
+- [ ] Batch stage: group rows into chunks of 5. One `search` per chunk, with a query naming the 5 entities and the columns. That makes 4 searches, or $0.02. Then **one** Haiku call per chunk extracts every cell it can quote from those results.
+- [ ] Gap stage: send only the cells that are still empty or failed verification to a small per-row run (1 search, no fetch), until the table's budget is used up. Cells still empty stay null with a reason.
+- [ ] Rows share one page store, so a page fetched for one row can serve another.
+
+**Done when:** the 20-row table in `probe2_tasks.jsonl` costs $0.05 or less, gets 18 or more of 20 rows right, and every non-null cell passes `verify.py`. If it can't hit $0.05 without losing accuracy, stop and show Sidhant the cost-against-accuracy numbers; it's his call.
+
+### M6. Freeze (about 15 min)
+- [ ] `uv run pytest` green. One clean run of the 3 M1 tasks at every tier.
+- [ ] `git tag v1-frozen`. After this, any agent change is a new version, logged in `DECISIONS.md`.
+
+**Done when:** the tag exists and `results/smoke_v1-frozen.jsonl` is committed.
+
+The benchmark runner (Exa client, Set A and Set B, blind judge, calibration scoring, disagreement labels) gets its own plan after M6.
+
+### Every session: keep the transcript
+At the end of each Claude Code session, copy its transcript into the repo, unedited (decision 14):
+`%USERPROFILE%\.claude\projects\<folder named after this repo path>\*.jsonl` into `sessions/claude-code/`. Commit it.
+# Architecture: storage and the request path
+
+Status: **decided 2026-12-05**. The decision records are [decisions/24-storage.md](../decisions/24-storage.md) for storage and [decisions/26-judging.md](../decisions/26-judging.md) for scoring. This page covers the design and the reasons for it.
+
+Two diagrams live in their own files:
+
+1. [what we store, as an ER diagram](diagrams/er-diagram.md);
+2. [how one request moves through the harness](diagrams/request-flow.md).
+
+**What changed from the first version of this page:** search results are no longer their own table (they sit in the search step's payload), Exa's raw response is no longer a column on `runs` (it is the payload of an `agent_call` trace step), and migrations are Alembic revisions instead of plain `.sql` files. Decision 24 has the full list.
+
+---
+
+## 1. Storage in brief
+
+- **Postgres is the store. Alembic owns the schema.** No table, column, type or constraint changes except through a migration.
+- **Typed columns, Postgres enums, normalised tables.** Money, times, counts and ids have real types. Fixed value sets are enums. Lists and maps become child rows. The one JSON column is `trace_steps.payload`.
+- **Committed JSONL exports are still the source of truth for the README tables.** One file per table, with the same column names as the database. The README generator reads those files, never a live database (CLAUDE.md section 5, decision 22).
+- **The repo gets page excerpts, not full page text.** About 1,000 characters around each cited quote and each gold value.
+- **Hosted Postgres is Neon's free tier.** `DATABASE_URL` is in Secret Manager for Cloud Run and in `.env` locally.
+
+## 2. What each table is for
+
+The columns are listed in [decision 24](../decisions/24-storage.md). The ER diagram is in [diagrams/er-diagram.md](diagrams/er-diagram.md).
+
+**`models`** is a lookup of model names.
+
+- `runs` points at it, so a model name is stored once and a typo can't create a second spelling.
+
+**`runs`** has one row per agent run, for both agents.
+
+- It holds the query, effort, agent, model, agent version, status, total cost, token counts, wall time and the start and finish times.
+- Exa runs go in the same table with `agent = exa`, so every comparison is a plain `GROUP BY agent`.
+- `origin` (`cli`, `web`, `bench`) keeps demo and CLI runs out of benchmark numbers.
+- Cost, tokens and wall time are typed columns so cost per correct answer and latency are sums and percentiles.
+
+**`output_schema_fields`** has one row per field of the caller's `outputSchema`.
+
+- It holds the `field_path`, the `field_type` (`string`, `number`, `integer`, `boolean`, `date`), whether it is required, and its description.
+- It is a table instead of a JSON schema blob, so "which fields did this run have to fill" is a query.
+- (`run_id`, `field_path`) is unique.
+
+**`input_rows` and `input_row_values`** hold an enrichment table (`input.data`).
+
+- `input_rows` has one row per input row, keyed by (`run_id`, `row_index`).
+- `input_row_values` has one row per cell: `row_id`, `key`, `value`. A row's cells are child rows, not an object in a column.
+
+**`trace_steps`** is the trace, one row per event.
+
+- `kind` is `search`, `fetch`, `llm_call` or `verify`.
+- What gets summed (duration, cost, tokens) is a typed column. What differs by kind (query and results, URL and status, messages and stop reason) goes in `payload`, the one `jsonb` exception, because it is read one step at a time.
+- (`run_id`, `seq`) is unique. Steps are written in order by one writer.
+- `model_id` is set on `llm_call` steps, so cost by model (main model against the Haiku page reader) is a `GROUP BY`.
+- **Exa calls are `agent_call` steps.** Each call to Exa's API is one row, with the raw response body in `payload`.
+- **Search results now sit in the search step's payload.** The retrieval question from decision 15, "did the gold source come back, and at what rank?", is therefore a `jsonb` query over search steps.
+
+**`pages` and `step_pages`** are the fetched-page store, kept for citation checks.
+
+- `pages` holds the URL, a content hash, the fetch time and the text. `step_pages` links a fetch or verify step to the page it read.
+- `pages` is unique on (`url`, `content_hash`), so a page that changes between fetches gets a second row. `step_pages` points at the exact version a run saw, and the verifier checks each quote against that text.
+
+**`field_answers`** has one row per answered field.
+
+- It joins to `output_schema_fields` on (`run_id`, `field_path`) and to `input_rows` on `row_id`. `row_id` is null for a task with no input table.
+- `value` is text. It is read using the declared `field_type`, so one column holds strings, numbers and dates.
+- `answer_type` is `sourced_fact`, `labeled_estimate`, `unsupported` or `not_found`.
+- `citation_status` is `verified`, `url_not_seen`, `quote_not_on_page` or `not_checked`. It comes from one verifier, run the same way for Exa runs and Linkup runs, so citation precision has one definition.
+- `page_id` and `quote` point at what the answer was checked against.
+
+**Derived numbers are views, not stored tables.** Cost per correct answer, field accuracy, citation precision, latency p50 and p90, freshness and failure rate are all views over the tables above. A stored rollup could drift from the rows it summarises; a view can't.
+
+**Benchmark tables come later.** `tasks`, `gold_values` and `scores` will be designed under the same rules.
+
+## 3. The recorder
+
+- **The agent core never touches storage.** `run(params, on_event)` only emits events. A recorder subscribed to `on_event` writes them.
+- **The CLI, the benchmark runner and the API server all wire up the same recorder,** so a trace looks the same wherever it came from.
+- **Quickstart without a database.** When `DATABASE_URL` is unset, the CLI writes the same tables as JSONL files, with the same columns and enum values. The 5-minute quickstart needs no Postgres.
+- **Exports:** the committed JSONL files are written from the database, one per table, with stable ordering so a re-export gives a clean `git diff`. `pages` is exported as excerpts only.
+
+## 4. Migrations
+
+The detail is in [decision 24](../decisions/24-storage.md). In short:
+
+- One migration per change, and a merged migration is never edited.
+- Autogenerate is a first draft, and a person reads every operation.
+- Enums are created and dropped explicitly. Adding an enum value is its own migration.
+- Every migration has a working downgrade.
+- One naming convention for constraints, set once on the SQLAlchemy `MetaData`.
+- Each migration is tested before merging with `upgrade head`, `downgrade base`, `upgrade head` on a clean database.
+
+No migrations are written yet. The first one is written when the build starts.
+
+## 5. Request flow
+
+See [diagrams/request-flow.md](diagrams/request-flow.md). The scorer (decision 26), the disagreement labelling pass (decision 15) and the README generator (CLAUDE.md section 5) run after the request.
+
+## 6. What Postgres buys the hosted demo
+
+The deployment plan had a `RunStore` that was SQLite or in-memory, and it had to pin Cloud Run to one instance because "a poll lands on another instance and 404s". With Postgres:
+
+- **Shared run state.** Run status and traces live outside the container. A poll or an SSE reconnect can land on any instance. A restart no longer loses run history; the start-up hook only marks unfinished runs as `failed`.
+- **Live events across instances.** Each step insert can also send a `NOTIFY`, and the SSE endpoint can `LISTEN`, so any instance can stream any run.
+- **A queue without Redis, later.** The Kubernetes write-up can use `runs` itself as the work queue: workers claim `status = 'queued'` rows with `FOR UPDATE SKIP LOCKED`. One fewer moving part than Redis plus a worker library.
+- **The daily spend kill switch is one query:** the sum of `runs.total_cost_usd` over `origin = 'web'` runs created in the last day.
+
+We keep `max-instances=1` for the demo anyway: it is the cheapest spend guard. The point is that the limit is now a cost choice, not a correctness requirement.
+# How one request moves through the harness
+
+Each database write names the table it touches. The tables are in the [ER diagram](er-diagram.md), and the rules behind them are in [decision 24](../../decisions/24-storage.md). The prose explanation is in [docs/architecture.md](../architecture.md).
+
+```mermaid
+flowchart TD
+    IN["Request<br/>query, effort, outputSchema?, input.data?"] --> ENTRY{"Entry point"}
+    ENTRY -->|"lagent run"| CORE
+    ENTRY -->|"bench runner"| CORE
+    ENTRY -->|"POST /agent/runs"| AUTH["Spend guards<br/>bearer key, 2 concurrent,<br/>$1 clamp, daily kill switch"] --> CORE
+
+    CORE["run(params, on_event)"] --> VAL["Validate request<br/>schema compiles, row cap"]
+    VAL --> REC0[("insert runs: status queued, then running<br/>insert output_schema_fields<br/>insert input_rows + input_row_values")]
+    REC0 --> LEDGER["Budget ledger opened<br/>$ cap, search/fetch/turn caps, clock"]
+    LEDGER --> ROWS{"input.data?"}
+
+    ROWS -->|"no"| SEED["Seed search: the query as typed"]
+    ROWS -->|"yes"| BATCH["Batch stage: 1 search per 5 rows,<br/>1 Haiku extraction per chunk"]
+    BATCH --> GAP["Gap stage: per-row mini-runs<br/>for empty or failed cells"]
+    GAP --> VERIFY
+
+    SEED --> TURN["Claude turn<br/>model per effort level"]
+    TURN --> STEP_LLM[("insert trace_steps<br/>kind llm_call")]
+    STEP_LLM --> STOP{"stop_reason"}
+    STOP -->|"tool_use"| GUARD["Budget guard per call<br/>caps, $ left, near-duplicate query,<br/>run page cache"]
+    GUARD -->|"refused"| ERR["tool_result is_error<br/>+ budget left"] --> TURN
+    GUARD -->|"allowed"| LINKUP["Linkup /search, /fetch<br/>(parallel within a turn)"]
+    LINKUP --> STEP_TOOL[("insert trace_steps kind search or fetch<br/>upsert pages, insert step_pages")]
+    STEP_TOOL --> READER["Reader: Haiku condenses page<br/>to quotes (medium, high)"]
+    READER --> TURN
+    GUARD -.->|"80% of a cap"| WRAP["System note: submit next"] -.-> TURN
+    GUARD -.->|"$ or time cap hit"| CAP["Stop the loop<br/>status budget_exceeded or timed_out"] -.-> VERIFY
+    STOP -->|"submit_answer"| VERIFY["Verifier (plain code)<br/>URL seen, quote on page, digits in quote"]
+    STOP -->|"end_turn without submit"| NUDGE["Nudge once, then all null"] --> VERIFY
+
+    VERIFY --> STEP_VER[("insert trace_steps kind verify<br/>insert step_pages")]
+    STEP_VER --> REPAIR{"Failed fields?"}
+    REPAIR -->|"medium/high, once"| TURN
+    REPAIR -->|"none, or low"| NULLIFY["Unverified field becomes null<br/>answer_type not_found"]
+    NULLIFY --> SCHEMA["Validate output.structured<br/>against the caller's schema"]
+    SCHEMA --> SHAPE["Build Exa-shaped response<br/>output.text, structured, grounding,<br/>costDollars, usage, stopReason"]
+    SHAPE --> REC1[("insert field_answers:<br/>value, answer_type, citation_status, page_id, quote<br/>update runs: status, totals, finished_at")]
+    REC1 --> OUT["Response / SSE terminal event"]
+
+    REC1 -->|"lagent export"| RES[("results/bench_id/*.jsonl<br/>committed")]
+
+    EXA["Exa Agent run<br/>same request"] --> EXA_STEP[("insert runs: agent exa<br/>insert trace_steps kind agent_call,<br/>raw body in payload")]
+    EXA_STEP --> EXA_ANS[("insert field_answers from Exa's output<br/>citation_status set by the same verifier")]
+```
+
+## Notes
+
+- **Every write goes to Postgres,** or, when `DATABASE_URL` is unset, to JSONL files with the same tables and columns. The agent core never writes itself: `run(params, on_event)` emits events and a recorder writes them. The CLI, the benchmark and the API server use the same recorder, and each run records its `origin` (`cli`, `web`, `bench`).
+- **Run status.** A run starts `queued`, becomes `running`, and ends as `succeeded`, `failed`, `cancelled`, `budget_exceeded` or `timed_out`. A run stopped by a cap still returns whatever passed verification.
+- **Exa runs** go into the same `runs` and `field_answers` tables with `agent = exa`. Each Exa API call is one `trace_steps` row with `kind = agent_call` and the raw response body in `payload`. Their citations are checked by the same verifier, so `citation_status` means the same thing for both agents.
+- **After the run** (not drawn): the scorer and the disagreement labelling pass read these tables. They write to the benchmark tables, which come later under the same rules.
+# Decision 26: How answers are judged: exact match first, a blind Claude judge for the rest, 30 checked by hand
+
+Decided 2026-12-05 (Sidhant).
+
+Every answer field is scored by the first method that applies:
+
+1. **Exact match, when the field can be checked directly.** This covers names, dates, years, tickers, numbers and list items, and needs no model at all.
+   - Values are normalised before comparing: case, accents, whitespace, number formats, and the date forms the task's `accept` allows.
+   - The rule scorer reads the `accept` notes in `gold_meta` (alternatives and tolerances).
+   - It is recorded as `judge = rule`.
+2. **A blind Claude judge for every other field:** free-text roles, summaries, deep-research rubric points, and anything the rule scorer can't settle.
+   - **The judge never knows which agent wrote which answer.** Answers are relabelled A and B in random order, and the label map is stored in `pair_judgments.label_map` so the blinding can be audited.
+   - **It sees only the normalised answer values next to the gold answer.** URLs, quotes and formatting are stripped, so neither agent's citation style gives it away. Citations are scored separately by the verifier (decision 3), which is plain code and treats both agents the same.
+   - It also assigns decision 23's answer type: sourced fact, labeled estimate, unsupported claim, or not found.
+   - The judge model is pinned for the whole sweep: Claude Opus 5.5 by default, recorded in `bench_runs.judge_model`.
+3. **About 30 answers checked by hand by Sidhant**, recorded as `judge = human`.
+   - The sample is stratified across Set A and Set B, both agents and every category.
+   - It is drawn with a fixed seed **before** looking at any scores.
+   - Every field where the rule scorer and the LLM judge disagree is also hand-checked. These are counted separately from the 30.
+
+**Everything is disclosed in the README:**
+
+- which fields were scored by rule and which by the judge;
+- the judge model and its prompt;
+- how blinding works;
+- the hand-check sample;
+- agreement rates between rule, judge and human.
+
+## Why
+
+A Claude judge scoring a Claude-based agent against Exa could look biased. Three things handle that:
+
+- exact matching takes the judge out of every field it isn't needed for;
+- blinding takes away what the judge would need in order to favour one side;
+- the hand-checked sample measures how far the judge can be trusted, and that number is published.
+
+All three methods live side by side in `field_scores` (one row per field and judge), so agreement is a query, not a separate analysis.
+# Decision 13: Output stays valid against the caller's schema; citations go alongside
+
+Decided 2026-12-06 (recommended option).
+
+The PDF asks for "valid JSON with a source URL for every field" when an `outputSchema` is given. Wrapping each field as `{value, url, quote}` would break the caller's own schema. So `output.structured` validates against the caller's schema exactly, and a parallel citations object maps each field path to its URL and quote, mirroring Exa's `output.grounding` where the shapes allow. Every one of their 30 tasks lists output fields, so every task runs this way.
+# Decision 2: Effort levels: Exa's price is our hard cap, and one Claude model per level
+
+Decided 2026-12-02 (model mapping confirmed by Sidhant).
+
+Each effort level gets a hard dollar cap equal to Exa Agent's flat price for that level, covering Linkup calls and Claude tokens together: low $0.025, medium $0.10, high $0.50. Low runs on Claude Haiku 5.5, medium on Claude Sonnet 5.5, high on Claude Opus 5.5, with Haiku 5.5 condensing long pages at medium and high. Search, fetch, round and time limits per level are in CLAUDE.md section 2.
+
+Matching Exa's price means every comparison is at equal cost, so "cost per correct answer" is a fair headline. For enrichment tables the budget is per row, and we compare with Exa on total dollars per run.
+# Decision 23: Score how answers are made, not just whether they're right (a calibration metric)
+
+Proposed 2026-12-05 after probe 2. **Accepted by Sidhant on 2026-12-05.** The judge assigns these labels as described in [decision 26](26-judging.md), and they are stored per field in `field_scores` (see [decision 24](24-storage.md)).
+
+The probes showed Exa rarely says "not found". On unanswerable questions it takes a real fact from a nearby page and answers anyway, with high confidence (see `02-probes/README.md`, audit section). Plain right/wrong scoring hides this, and it also treats a careful estimate the same as a stretch. So the judge labels every answer field as one of three types before scoring it:
+
+| Type | What it is | Score |
+|---|---|---|
+| **Sourced fact** | The value is stated on the cited page | 1 if it matches the answer key, 0 if not |
+| **Labeled estimate** | Marked as an estimate or approximation, with the basis given (who estimated it, from what) | 0.5 if the key falls inside the stated range or basis, 0 if not. Also 0.5 on questions with no exact answer, when the estimate is reasonable |
+| **Unsupported confident claim** | Stated as fact, but the cited page doesn't say it (wrong entity, wrong date, a leap) | 0, and counted separately |
+| **Not found, with reason** | Null plus a reason | 1 on unanswerable or false-premise questions, 0 on answerable ones |
+
+Reported as its own **calibration** metric per agent and effort level: the share of fields where the answer type fits the evidence (sourced facts that are right, estimates that are labeled, nulls only when nothing exists), plus the raw count of unsupported confident claims. Accuracy stays the headline. Calibration sits next to it, the way SimpleQA reports "not attempted" apart from "incorrect".
+
+Estimates count only when the question allows one ("approximately", or a figure that is never published). An estimate given for an exact question ("exact revenue") is scored as an estimate, not as a fact, so it can earn at most 0.5.
+README.md
+__pycache__
+exa_agent_low_setA_2026-12-06.jsonl
+exa_probe2_low_2026-12-06.jsonl
+gold_setA.jsonl
+linkup_agent_low_setA_2026-12-05.jsonl
+linkup_index_low_setA_2026-12-05.jsonl
+linkup_probe2_low_2026-12-05.jsonl
+probe2_linkup.py
+probe2_tasks.jsonl
+probe_linkup.py

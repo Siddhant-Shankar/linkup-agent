@@ -81,6 +81,6 @@ The main steps, whether each is done, and notes. Sessions tick items off here as
 - Notes: comes after the benchmark and README. Shrinks if time runs short; the benchmark never does.
 
 ## 12. Hand-in
-- [ ] Export the Claude Code sessions (raw JSONL plus /export) into sessions/, scanned for keys
+- [ ] Export the Claude Code sessions into sessions/: first copy done, scanned for key patterns. Copy again after the last session closes, then run `sessions/export.py --check`
 - [ ] Clean-clone 5-minute test
 - [ ] Send the repo
