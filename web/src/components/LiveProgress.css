@@ -1,0 +1,49 @@
+.progress {
+  min-height: 150px; /* four steps, so the page doesn't jump as they arrive */
+  margin-top: var(--s5);
+}
+
+.progress-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: var(--s3);
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.progress-time {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-dot {
+  width: 10px;
+  height: 10px;
+  background: var(--sage);
+  animation: progress-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes progress-pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+
+.progress li {
+  overflow: hidden;
+  padding: 3px 0 3px 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-detail {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-dot {
+    animation: none;
+  }
+}

@@ -1,0 +1,81 @@
+.chat {
+  max-width: var(--column);
+  margin: 0 auto;
+}
+
+.chat-wide {
+  max-width: var(--column-wide);
+}
+
+.chat-empty {
+  padding-top: min(16vh, 140px);
+}
+
+.chat-empty h1 {
+  font: 400 var(--fs-title) / 1.15 var(--font-display);
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.chat-lead {
+  margin: var(--s2) 0 var(--s6);
+  color: var(--muted);
+  text-align: center;
+}
+
+.chat-error {
+  margin-top: var(--s4);
+  padding: var(--s3) var(--s4);
+  background: var(--error-pale);
+  color: var(--error-ink);
+}
+
+.chat-examples {
+  margin-top: var(--s6);
+}
+
+.chat-examples h2 {
+  margin-bottom: var(--s3);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  text-align: center;
+}
+
+.chat-examples ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  justify-content: center;
+}
+
+.chat-examples button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+}
+
+.chat-examples button:hover {
+  border-color: var(--control);
+  color: var(--ink-strong);
+}
+
+.chat-examples button[aria-pressed='true'] {
+  border-color: var(--ink);
+}
+
+@media (max-width: 860px) {
+  .chat-empty {
+    padding-top: var(--s6);
+  }
+
+  .chat-empty h1 {
+    font-size: 1.75rem;
+  }
+
+  .chat-examples button {
+    min-height: 44px;
+  }
+}

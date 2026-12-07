@@ -1,0 +1,125 @@
+.composer {
+  padding: var(--s4);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.composer:focus-within {
+  outline: 2px solid var(--sage);
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none; /* the whole composer shows the focus */
+  background: none;
+  color: var(--ink-strong);
+  font-size: var(--fs-lead);
+  line-height: 1.45;
+  resize: none;
+  field-sizing: content;
+  min-height: 4.35em;
+  max-height: 12em;
+}
+
+.composer textarea::placeholder,
+.composer input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.composer-fields {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s3);
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+.composer-fields span {
+  flex: none;
+}
+
+.composer-fields input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none; /* the whole composer shows the focus */
+  background: none;
+  color: var(--ink-strong);
+}
+
+.composer-returns {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-top: var(--s3);
+  padding-left: var(--s3);
+  background: var(--sage-pale);
+  color: var(--sage-ink);
+  font-size: var(--fs-small);
+}
+
+.composer-returns span {
+  padding: 6px 0;
+}
+
+.composer-returns button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: none;
+}
+
+.composer-returns button:hover {
+  background: rgb(0 0 0 / 0.06);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--s2);
+}
+
+.composer-send {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 40px;
+  padding: 0 var(--s4);
+  border: 0;
+  background: var(--sage);
+  color: var(--ink-strong); /* white on this sage is 2.6:1, too faint to read */
+  font-weight: 600;
+}
+
+.composer-send:hover {
+  background: var(--sage-hover);
+}
+
+.composer-send:disabled {
+  background: var(--rule);
+  color: var(--muted);
+  cursor: default;
+}
+
+@media (max-width: 860px) {
+  .composer-send {
+    min-height: 44px;
+  }
+
+  .composer-returns button {
+    width: 44px;
+    height: 44px;
+  }
+}

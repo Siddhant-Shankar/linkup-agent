@@ -1,0 +1,61 @@
+.bench-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.bench-table table {
+  width: 100%;
+}
+
+.bench-table th,
+.bench-table td {
+  padding: 10px var(--s4);
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bench-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  text-align: left;
+}
+
+.bench-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.bench-table thead > tr > * {
+  border-bottom-color: var(--border);
+  font: 400 var(--fs-small) / 1.5 var(--font-mono);
+}
+
+/* One line before each effort's pair */
+.bench-table .exa {
+  border-left: 1px solid var(--rule);
+}
+
+.bench-table td[data-lead='true'] {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.bench-table td.linkup[data-lead='true'] {
+  background: var(--mark);
+}
+
+@media (max-width: 860px) {
+  .bench-table th,
+  .bench-table td {
+    padding-inline: var(--s3);
+  }
+
+  .bench-table tr > :first-child {
+    min-width: 130px;
+    white-space: normal;
+  }
+}

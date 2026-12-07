@@ -47,6 +47,19 @@ uv run python -m bench.score --sweep my-run
 
 Running Exa needs `EXA_API_KEY`. Set `DATABASE_URL` to also store runs in Postgres (Alembic migrations in `migrations/`).
 
+## Web demo
+
+A chat page that shows each run live, every answer with its source and quote, the trace, and the benchmark tables. `server/` is the FastAPI app, `web/` the React page. It calls the agent unchanged.
+
+```bash
+npm ci --prefix web
+npm run build --prefix web
+# replays recorded runs, no API keys, demo key "replay": http://localhost:7860
+uv run python -m tests.replay_agent
+```
+
+For real runs, set `DEMO_KEY` (any password you choose) and the two API keys, then `uv run uvicorn server.app:create_app --factory --port 7860`, or build the `Dockerfile`. Limits: two runs at a time, $0.50 per run, $5 per day. Details: [decision 35](decisions/35-web-demo.md).
+
 ## Architecture
 
 Plain Python, our own tool loop on the Claude Messages API, no agent framework.
@@ -208,7 +221,6 @@ Behind on "latest quarter" in a wide query: a search for five companies' latest 
 - The citation precision check can also fail a right answer worded differently, and pass a page that mentions the value in another context. Hand-check it before quoting it.
 - Not done: 30 hand-graded answers. Losses are labelled for Set B at low and medium only. Traces keep the URLs a search returned, not its excerpts, so "the page came back" is judged by URL.
 - The judge is a Claude model grading a Claude-based agent.
-- Not built: web UI, hosted demo.
 
 ### Bugs to fix in the next version
 

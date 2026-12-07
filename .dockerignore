@@ -1,0 +1,19 @@
+# Nothing goes into the build unless it is listed here.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!alembic.ini
+!src
+!migrations
+!server
+!web
+!bench/__init__.py
+!bench/model.py
+!bench/readme_tables.py
+!results/bench/setA-v1/summary.json
+!results/bench/setB-v2/summary_v2.json
+**/.env*
+**/__pycache__
+web/node_modules
+web/dist

@@ -1,0 +1,69 @@
+/* Palette read from linkup.so's public stylesheet on 2026-12-06. Its Season typefaces are commercial,
+   so two open ones (SIL OFL, licences in fonts/) stand in: Hedvig Letters Serif and Instrument Sans. */
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  src: url('./fonts/hedvig-letters-serif.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./fonts/instrument-sans.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+/* DM Mono is open and is the mono linkup.so uses. */
+@font-face {
+  font-family: 'DM Mono';
+  src: url('./fonts/dm-mono.woff2') format('woff2');
+  font-display: swap;
+}
+
+:root {
+  /* linkup.so */
+  --ground: #f8f8f8;
+  --ink: #2f2f2f;
+  --ink-strong: #000;
+  --on-ink: #ececec;
+  --orange: #eb653f;
+  --sage: #7ca994;
+  --link: #0063ba;
+
+  /* steps between them */
+  --surface: #fff;
+  --muted: #636363;
+  --active: #dfeae5;
+  --hover: #eeeeee;
+  --rule: #e3e3e3;
+  --border: #a1a1a1;     /* linkup.so outlines its boxes in this grey */
+  --control: #757575;
+  --bar-other: #575757;  /* Exa; linkup.so's dark grey button */
+  --mark: #cfe2d9;       /* sage, pale: the value inside its quote */
+  --sage-hover: #93bba8;
+  --sage-pale: #e6f0eb;
+  --sage-ink: #1f3d32;
+  --error-pale: #fdebe7;
+  --error-ink: #8c2a12;
+
+  --font: 'Instrument Sans',system-ui, sans-serif;
+  --font-display: 'Hedvig Letters Serif', Georgia, serif;
+  --font-mono: 'DM Mono', ui-monospace, monospace;
+  --fs-small: 0.8125rem;
+  --fs-body: 0.9375rem;
+  --fs-lead: 1.125rem;
+  --fs-value: 1.375rem;
+  --fs-title: 2rem;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 72px;
+
+  --sidebar: 272px;
+  --column: 720px;
+  --column-wide: 1080px;
+}

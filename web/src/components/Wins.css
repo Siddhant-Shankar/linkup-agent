@@ -1,0 +1,98 @@
+/* A sage field under the fine white grid linkup.so lays over its pictures */
+.wins {
+  margin-top: var(--s5);
+  padding: var(--s6);
+  background-color: var(--sage);
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.35) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.wins h2 {
+  max-width: 24em;
+  margin-bottom: var(--s5);
+  font: 400 2.125rem / 1.15 var(--font-display);
+}
+
+.wins-lead,
+.wins-more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: var(--s4);
+}
+
+.wins-more {
+  margin-top: var(--s4);
+}
+
+.wins article {
+  display: flex;
+  flex-direction: column;
+  padding: var(--s5);
+  background: var(--surface);
+}
+
+.wins h3 {
+  font-size: var(--fs-lead);
+  font-weight: 400;
+}
+
+.wins h3 strong {
+  font: 400 2.25rem / 1.1 var(--font-display);
+}
+
+.wins-lead h3 strong {
+  font-size: 4.25rem;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.wins-where {
+  margin: var(--s2) 0 var(--s4);
+  color: var(--muted);
+  font: 400 var(--fs-small) / 1.5 var(--font-mono);
+}
+
+.versus {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
+  gap: 6px 10px;
+  align-items: center;
+  margin-bottom: var(--s3);
+  font: 400 var(--fs-small) / 1.4 var(--font-mono);
+}
+
+.versus span {
+  display: block;
+  height: 16px;
+}
+
+.versus-ours {
+  background: var(--sage);
+}
+
+.versus-exa {
+  background: var(--bar-other);
+}
+
+.versus dd:last-of-type,
+.versus dd:nth-of-type(2) {
+  color: var(--ink-strong);
+  text-align: right;
+}
+
+@media (max-width: 860px) {
+  .wins {
+    margin-inline: calc(-1 * var(--s4));
+    padding: var(--s5) var(--s4);
+  }
+
+  .wins h2 {
+    font-size: 1.625rem;
+  }
+
+  .wins article {
+    padding: var(--s4);
+  }
+}

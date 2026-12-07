@@ -1,0 +1,75 @@
+.trace {
+  max-height: 480px;
+  margin-top: var(--s2);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--fs-small);
+  scrollbar-color: var(--control) transparent;
+  scrollbar-width: thin;
+}
+
+.trace table {
+  width: 100%;
+}
+
+.trace th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+}
+
+.trace th,
+.trace td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.trace th:first-child,
+.trace td:first-child {
+  padding-left: var(--s4);
+}
+
+.trace tr:last-child td {
+  border-bottom: 0;
+}
+
+.trace .trace-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.trace-what {
+  color: var(--ink-strong);
+}
+
+.trace-detail,
+.trace a {
+  overflow-wrap: anywhere;
+}
+
+.trace-detail,
+.trace summary {
+  color: var(--muted);
+}
+
+.trace summary {
+  width: fit-content;
+  padding: 2px 0;
+}
+
+.trace li {
+  padding: 2px 0;
+}
+
+@media (max-width: 860px) {
+  .trace tr > :nth-child(2) {
+    display: none; /* tokens: the step needs the width more */
+  }
+}

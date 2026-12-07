@@ -36,3 +36,4 @@ A running log of the choices we've made and why, oldest first. Each decision has
 32. [The benchmark runner, scorer and judge as built; dry run on 3 Set A tasks](decisions/32-benchmark-runner.md)
 33. [Citation check v2 compares numbers and dates by value; Set A re-scored beside v1](decisions/33-citation-check-v2.md)
 34. [One repair turn at low, for a better quote only (amends 27, T3)](decisions/34-low-repair-turn.md)
+35. [The web demo: one FastAPI process on Render's free plan, runs in Neon (amends 19)](decisions/35-web-demo.md)

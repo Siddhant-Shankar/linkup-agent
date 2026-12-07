@@ -1,0 +1,42 @@
+.key-form {
+  margin-top: var(--s5);
+}
+
+.key-form label {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.key-form p {
+  margin-bottom: var(--s3);
+  color: var(--muted);
+}
+
+.key-form div {
+  display: flex;
+  gap: var(--s2);
+}
+
+.key-form input,
+.key-form button {
+  min-height: 44px;
+  border: 1px solid var(--control);
+  background: var(--surface);
+}
+
+.key-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--s3);
+  font-size: 1rem;
+}
+
+.key-form button {
+  flex: none;
+  padding: 0 var(--s4);
+  font-weight: 600;
+}
+
+.key-form button:hover {
+  border-color: var(--ink);
+}

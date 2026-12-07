@@ -1,0 +1,27 @@
+.settings {
+  max-width: var(--column);
+  margin: 0 auto;
+}
+
+.settings h1 {
+  margin-bottom: var(--s4);
+  font: 400 var(--fs-title) / 1.15 var(--font-display);
+}
+
+.settings h2 {
+  margin: var(--s6) 0 var(--s1);
+  font-size: var(--fs-body);
+}
+
+.settings > button {
+  min-height: 44px;
+  margin-top: var(--s3);
+  padding: 0 var(--s4);
+  border: 1px solid var(--control);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.settings > button:hover {
+  border-color: var(--ink);
+}

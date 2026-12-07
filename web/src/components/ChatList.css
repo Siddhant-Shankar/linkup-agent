@@ -1,0 +1,79 @@
+/* An outlined box with its name in the top row, like the article index on linkup.so */
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: var(--s5) 0 var(--s4);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+}
+
+.chat-list h2,
+.chat-list p {
+  padding: var(--s3);
+  font: inherit;
+}
+
+.chat-list h2 {
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-list p {
+  color: var(--muted);
+}
+
+.chat-list ul {
+  padding: var(--s1) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
+}
+
+.chat-list button {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  width: 100%;
+  padding: 7px var(--s3);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+}
+
+.chat-list button:focus-visible {
+  outline-offset: -2px;
+}
+
+.chat-list button:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.chat-list button[aria-current] {
+  background: var(--active);
+  color: var(--ink-strong);
+}
+
+.chat-list-query {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.chat-list-status {
+  flex: none;
+  color: var(--sage-ink);
+}
+
+@media (max-width: 860px) {
+  .chat-list button {
+    min-height: 44px;
+  }
+}
