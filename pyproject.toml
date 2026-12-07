@@ -20,6 +20,10 @@ lagent = "lagent.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+demo = ["fastapi>=0.115", "uvicorn>=0.30"]   # the web app in server/ and web/
+
+[tool.uv]
+default-groups = ["dev", "demo"]
 
 [build-system]
 requires = ["hatchling"]
