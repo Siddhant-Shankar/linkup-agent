@@ -74,6 +74,8 @@ A run: search the question as typed; the model searches and fetches in parallel,
 
 Tables: one search and one Haiku extraction per 5 rows, then a small run per row with gaps until the budget ends.
 
+- **Start here, 8 simple drawings:** [docs/draw-the-architecture.md](docs/draw-the-architecture.md)
+- **How it is deployed, and the options we compared:** [DEPLOYMENT.md](DEPLOYMENT.md)
 - Loop and modules: [docs/diagrams/agent-loop.md](docs/diagrams/agent-loop.md)
 - Storage: [docs/architecture.md](docs/architecture.md)
 - Decisions and reasons: [DECISIONS.md](DECISIONS.md)
