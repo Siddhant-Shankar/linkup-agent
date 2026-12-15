@@ -251,3 +251,7 @@ Not seen in our runs:
 - **A submitted answer can be lost:** if the turn after a push-back or repair request fails or runs out of budget, every field comes back null. Fix: keep the last submission and return what passes the check.
 - **Yes/no fields come back null:** the check looks for the word "true" or "false" in the quote. Fix: skip that test for booleans.
 - **Uneven retries:** resuming a sweep reruns all our failed runs, but not Exa's failed runs that may have been billed. Fix: one rule for both.
+
+## License
+
+[MIT](LICENSE)
